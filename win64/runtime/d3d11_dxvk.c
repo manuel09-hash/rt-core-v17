@@ -245,11 +245,11 @@ static void bridge_adopt_by_iid(const GUID *iid, void **object) {
 // device's name as UTF-16, which DXMT's native build writes into the start of its wider array as it is
 // (dxgi_adapter.cpp): those bytes are already what the guest reads. (A name set with DXMT's dxgi.customDeviceDesc
 // option is in host WCHARs instead, and would reach the game cut off after its first character.)
-typedef enum { NAME_IN_HOST_WCHARS, NAME_IN_HOST_WCHARS } NameKind;
+typedef enum { NAME_IN_HOST_WCHARS, NAME_IN_UTF16 } NameKind;
 
 static void copy_description(void *guest, const void *host, size_t host_size, size_t characters, NameKind kind) {
     uint16_t *guest_name = guest;
-    if (kind == NAME_IN_HOST_WCHARS) {
+    if (kind == NAME_IN_UTF16) {
         memcpy(guest_name, host, characters * sizeof *guest_name);
     } else {
         const wchar_t *host_name = host;
