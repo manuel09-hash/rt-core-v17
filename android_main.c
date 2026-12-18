@@ -59,6 +59,9 @@ int SDL_main(int argc, char *argv[]) {
         return 0;
     }
 
+    char mod_dir[1024];
+    snprintf(mod_dir, sizeof mod_dir, "%s/Binaries/Win64", game_dir);
+    setenv("RT_MODULE_DIR", mod_dir, 1);
     LOGI("Booting Batman: Arkham Knight from: %s", game_dir);
     char *boot_argv[4] = { exe_path, exe_path, game_dir, NULL };
     int rc = main(3, boot_argv);

@@ -222,3 +222,9 @@ void I_msvcr100_dll__wstat64i32(CPU *c) {
 }
 
 void I_nvgsa_x64_dll_GFSDK_GSA_InitializeSDK(CPU *c) { RET(0); }
+
+void I_msvcr100_dll_strstr(CPU *c) {
+    const char *s1 = (const char *)PTR(A0);
+    const char *s2 = (const char *)PTR(A1);
+    RET(s1 && s2 ? (uint64_t)(uintptr_t)strstr(s1, s2) : 0);
+}
