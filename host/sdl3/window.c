@@ -518,7 +518,7 @@ static void new_on_ui(void *context) {
     if (!host_sdl_start(SDL_INIT_VIDEO))
         return;
     SDL_Rect content = pixels_to_points(request->x, request->y, request->width, request->height);
-    SDL_WindowFlags flags = SDL_WINDOW_HIDDEN | SDL_WINDOW_HIGH_PIXEL_DENSITY | style_flags(request->style);
+    SDL_WindowFlags flags = SDL_WINDOW_HIDDEN | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_VULKAN | style_flags(request->style);
 #ifdef __APPLE__
     flags |= SDL_WINDOW_METAL;
 #endif
@@ -753,7 +753,11 @@ void host_window_set_title(HostWindow *window, const char *title) {
 }
 
 void *host_window_layer(HostWindow *window) {
+#ifdef __ANDROID__
+    return window ? window->window : NULL;
+#else
     return window->metal_view ? SDL_Metal_GetLayer(window->metal_view) : NULL;
+#endif
 }
 
 static void place_on_ui(void *context) {

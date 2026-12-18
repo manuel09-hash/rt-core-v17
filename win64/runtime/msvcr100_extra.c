@@ -157,3 +157,68 @@ void I_msvcr100_dll_floor(CPU *c) { RETD(floor(AD(0))); }
 void I_msvcr100_dll_ceil(CPU *c)  { RETD(ceil(AD(0))); }
 void I_msvcr100_dll_fmod(CPU *c)  { RETD(fmod(AD(0), AD(1))); }
 void I_msvcr100_dll_fabs(CPU *c)  { RETD(fabs(AD(0))); }
+
+#include <sys/stat.h>
+
+void I_msvcr100_dll_wcsstr(CPU *c) {
+    const uint16_t *hay = (const uint16_t *)PTR(A0);
+    const uint16_t *nee = (const uint16_t *)PTR(A1);
+    if (!hay || !nee) { RET(0); return; }
+    if (!nee[0]) { RET(A0); return; }
+    for (size_t i = 0; hay[i]; i++) {
+        size_t j = 0;
+        while (nee[j] && hay[i + j] == nee[j]) j++;
+        if (!nee[j]) { RET(A0 + i * 2); return; }
+    }
+    RET(0);
+}
+
+void I_msvcr100_dll_wcsrchr(CPU *c) {
+    const uint16_t *s = (const uint16_t *)PTR(A0);
+    uint16_t ch = (uint16_t)A1;
+    if (!s) { RET(0); return; }
+    uint64_t last = 0;
+    for (size_t i = 0; ; i++) {
+        if (s[i] == ch) last = A0 + i * 2;
+        if (!s[i]) break;
+    }
+    RET(last);
+}
+
+void I_msvcr100_dll_wcstod(CPU *c) {
+    const uint16_t *s = (const uint16_t *)PTR(A0);
+    char buf[256];
+    size_t i = 0;
+    if (s) {
+        while (s[i] && i < sizeof(buf) - 1) { buf[i] = (char)(s[i] & 0x7F); i++; }
+    }
+    buf[i] = 0;
+    char *end = NULL;
+    double v = strtod(buf, &end);
+    if (A1) *(uint64_t *)PTR(A1) = A0 + (uint64_t)(end - buf) * 2;
+    c->xmm[0].f64[0] = v;
+}
+
+extern int rt_resolve_path(const char *win, char *out, size_t size);
+void I_msvcr100_dll__wstat64i32(CPU *c) {
+    const uint16_t *ws = (const uint16_t *)PTR(A0);
+    uint8_t *st_out = (uint8_t *)PTR(A1);
+    if (!ws || !st_out) { RET((uint64_t)-1); return; }
+    char wpath[1024], hpath[1024];
+    size_t i = 0;
+    while (ws[i] && i < sizeof(wpath) - 1) { wpath[i] = (char)(ws[i] & 0x7F); i++; }
+    wpath[i] = 0;
+    if (!rt_resolve_path(wpath, hpath, sizeof(hpath))) { RET((uint64_t)-1); return; }
+    struct stat st;
+    if (stat(hpath, &st) != 0) { RET((uint64_t)-1); return; }
+    memset(st_out, 0, 48);
+    uint16_t mode = S_ISDIR(st.st_mode) ? 0040777 : 0100666;
+*(uint16_t *)(st_out + 6) = mode;
+*(int32_t *)(st_out + 20) = (int32_t)st.st_size;
+*(int64_t *)(st_out + 24) = (int64_t)st.st_atime;
+*(int64_t *)(st_out + 32) = (int64_t)st.st_mtime;
+*(int64_t *)(st_out + 40) = (int64_t)st.st_ctime;
+    RET(0);
+}
+
+void I_nvgsa_x64_dll_GFSDK_GSA_InitializeSDK(CPU *c) { RET(0); }

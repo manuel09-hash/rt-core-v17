@@ -30,7 +30,7 @@ HEADERS = ["d3dcommon.h", "dxgi.h", "dxgi1_2.h", "dxgi1_3.h", "dxgi1_4.h", "dxgi
 # written by hand in the bridge: their structure holds WCHAR text
 MANUAL = {
     ("IDXGIAdapter", "GetDesc"), ("IDXGIAdapter1", "GetDesc1"), ("IDXGIAdapter2", "GetDesc2"),
-    ("IDXGIAdapter4", "GetDesc3"), ("IDXGIOutput", "GetDesc"), ("IDXGIOutput6", "GetDesc1"),
+    ("IDXGIAdapter4", "GetDesc3"), ("IDXGIOutput", "GetDesc"), ("IDXGIOutput6", "GetDesc1"), ("IDXGIFactory", "CreateSwapChain"), ("IDXGIFactory2", "CreateSwapChainForHwnd"),
 }
 
 # IUnknown is declared by the Windows headers, not by the ones read here

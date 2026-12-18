@@ -1,0 +1,438 @@
+// d3d11.dll and dxgi.dll on DXMT, a Direct3D 11 implementation for Metal built as native libraries (dxmt/dxmt.mk),
+// for a game that imports them (D3D11_BACKEND = dxmt in its Makefile).
+//
+// The game gets DXMT's own objects. A Direct3D object is a pointer to a table of functions (its vtable), and the
+// game calls a method by calling the function in the table. DXMT's tables hold arm64 functions, which the runtime
+// doesn't know as guest code: such a call ends in rt_unknown_call (rt.c), which this file answers. For every
+// object the game is handed, the bridge has "adopted" its vtable: it knows each function in it and the shim that
+// calls it with a Win64 call's arguments. The shims are generated from the Direct3D headers (tools/gen_d3d11.py,
+// which also explains what they translate); the few that need more are written here.
+//
+// What the bridge doesn't do:
+// - Exclusive fullscreen: a swap chain asked to go fullscreen stays a window, and a display's mode is never changed.
+//   A game's full-screen window (as SDL2 makes one) works, being an ordinary window.
+// - Objects the game implements and hands to Direct3D (an IUnknown for SetPrivateDataInterface): DXMT would call
+//   guest code as if it were arm64.
+// - Handles: a HANDLE argument or result (shared resources, a swap chain's frame latency event) is passed through
+//   as the number it is, and DXMT's native build has no Windows handles behind it.
+// - An interface asked for by an IID that isn't in the headers the shims come from: the call says so in the log
+//   and the game then calls a function the bridge doesn't know.
+#include <dlfcn.h>
+#include <limits.h>
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <wchar.h>
+// the Windows headers first: rt.h's short macro names (A0, G, PTR...) must not reach them
+#define CINTERFACE
+#define COBJMACROS
+#include <d3d11_4.h>
+#include <d3d11sdklayers.h>
+#include <dxgi1_6.h>
+#undef interface   // the Windows headers' word for struct; here it is a name
+#include "host/process.h"
+#include "rt.h"
+
+// ---------------- reading a Win64 call ----------------
+
+// Where argument `position` of the call is (This is 0): its register, or its 8 bytes on the guest's stack.
+static void *argument_slot(CPU *c, int position) {
+    switch (position) {
+    case 0:
+        return &c->rcx;
+    case 1:
+        return &c->rdx;
+    case 2:
+        return &c->r8;
+    case 3:
+        return &c->r9;
+    default:
+        return PTR(c->rsp + 8 + 8 * (uint64_t)position);
+    }
+}
+
+// The argument's bytes. Win64 passes a value of 1, 2, 4 or 8 bytes in the slot and any other by a pointer in it.
+static void *argument_bytes(CPU *c, int position, size_t size) {
+    void *slot = argument_slot(c, position);
+    if (size == 1 || size == 2 || size == 4 || size == 8)
+        return slot;
+    return *(void **)slot;
+}
+
+#define ARGUMENT(type, position) (*(type *)argument_bytes(c, position, sizeof(type)))
+// a float among the first four arguments is in the xmm register of its position
+#define ARGUMENT_IN_XMM(type, position) (*(type *)&c->xmm[position])
+
+#define RETURN(result)                                                                                                 \
+    do {                                                                                                               \
+        _Static_assert(sizeof(result) <= 8, "a result this large is returned through a pointer");                      \
+        c->rax = 0;                                                                                                    \
+        memcpy(&c->rax, &(result), sizeof(result));                                                                    \
+    } while (0)
+#define RETURN_IN_XMM(result) (c->xmm[0].f[0] = (result))
+
+// Guest text has 16-bit characters and the host's wchar_t has 32: a copy for the call, to free(). NULL stays NULL.
+static wchar_t *bridge_wide_text(const uint16_t *text) {
+    if (!text)
+        return NULL;
+    size_t length = 0;
+    while (text[length])
+        length++;
+    wchar_t *wide = malloc((length + 1) * sizeof *wide);
+    for (size_t k = 0; k <= length; k++)
+        wide[k] = text[k];
+    return wide;
+}
+
+// ---------------- the functions the bridge knows ----------------
+
+typedef void (*BridgeShim)(CPU *c, uint64_t target);
+
+typedef struct {
+    const char *name;   // "ID3D11Device::CreateBuffer"
+    BridgeShim shim;
+} BridgeMethod;
+
+typedef struct BridgeInterface {
+    const char *name;
+    GUID iid;
+    const BridgeMethod *methods;   // in vtable order
+    int method_count;
+} BridgeInterface;
+
+// An arm64 function of DXMT's and the shim that calls it. The table is only added to; `address` is written last,
+// so a game thread can look a function up while another adopts an object.
+typedef struct {
+    _Atomic uint64_t address;
+    BridgeShim shim;
+    const char *name;
+} KnownFunction;
+
+#define KNOWN_SLOTS 16384   // a power of two; the headers have about 2000 methods
+static KnownFunction known[KNOWN_SLOTS];
+static int known_count;
+
+// A vtable whose functions are all known for an interface, so adopting another object of its kind is one lookup.
+typedef struct {
+    _Atomic(void *) vtable;
+    const BridgeInterface *interface;
+} AdoptedTable;
+
+#define ADOPTED_SLOTS 4096
+static AdoptedTable adopted[ADOPTED_SLOTS];
+static int adopted_count;
+
+static pthread_mutex_t adopt_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static size_t slot_of(uint64_t value, size_t slots) {
+    return (size_t)((value >> 3) * 0x9E3779B97F4A7C15ull >> 40) & (slots - 1);
+}
+
+static KnownFunction *find_known(uint64_t address) {
+    for (size_t slot = slot_of(address, KNOWN_SLOTS);; slot = (slot + 1) & (KNOWN_SLOTS - 1)) {
+        uint64_t there = atomic_load(&known[slot].address);
+        if (there == address)
+            return &known[slot];
+        if (!there)
+            return NULL;
+    }
+}
+
+// With adopt_lock held.
+static void learn_function(uint64_t address, const BridgeMethod *method) {
+    KnownFunction *function = find_known(address);
+    if (function) {
+        // One function in two tables is normal (an interface and the one it extends). With two different shims
+        // it isn't: the second would read the call's arguments the wrong way.
+        if (function->shim != method->shim)
+            rt_log("[d3d11] one function is both %s and %s; calls to it are made as %s\n", function->name, method->name,
+                   function->name);
+        return;
+    }
+    if (known_count == KNOWN_SLOTS / 2) {
+        rt_log("[d3d11] too many Direct3D functions (raise KNOWN_SLOTS)\n");
+        abort();
+    }
+    size_t slot = slot_of(address, KNOWN_SLOTS);
+    while (atomic_load(&known[slot].address))
+        slot = (slot + 1) & (KNOWN_SLOTS - 1);
+    known[slot].shim = method->shim;
+    known[slot].name = method->name;
+    atomic_store(&known[slot].address, address);
+    known_count++;
+}
+
+static int is_adopted(void *vtable, const BridgeInterface *interface) {
+    size_t slot = slot_of((uint64_t)(uintptr_t)vtable ^ (uint64_t)(uintptr_t)interface, ADOPTED_SLOTS);
+    for (;; slot = (slot + 1) & (ADOPTED_SLOTS - 1)) {
+        void *there = atomic_load(&adopted[slot].vtable);
+        if (!there)
+            return 0;
+        if (there == vtable && adopted[slot].interface == interface)
+            return 1;
+    }
+}
+
+// Makes the functions of the object's vtable callable by the game, as the methods of `interface`.
+static void adopt_object(void *object, const BridgeInterface *interface) {
+    void **vtable = *(void ***)object;
+    if (is_adopted(vtable, interface))
+        return;
+    pthread_mutex_lock(&adopt_lock);
+    if (!is_adopted(vtable, interface)) {
+        for (int k = 0; k < interface->method_count; k++)
+            learn_function((uint64_t)(uintptr_t)vtable[k], &interface->methods[k]);
+        if (adopted_count == ADOPTED_SLOTS / 2) {
+            rt_log("[d3d11] too many kinds of Direct3D object (raise ADOPTED_SLOTS)\n");
+            abort();
+        }
+        size_t slot = slot_of((uint64_t)(uintptr_t)vtable ^ (uint64_t)(uintptr_t)interface, ADOPTED_SLOTS);
+        while (atomic_load(&adopted[slot].vtable))
+            slot = (slot + 1) & (ADOPTED_SLOTS - 1);
+        adopted[slot].interface = interface;
+        atomic_store(&adopted[slot].vtable, vtable);
+        adopted_count++;
+    }
+    pthread_mutex_unlock(&adopt_lock);
+}
+
+// The objects a call handed back in objects[0..count), each NULL or an `interface`.
+static void bridge_adopt(void **objects, unsigned count, const BridgeInterface *interface) {
+    if (!objects)
+        return;
+    for (unsigned k = 0; k < count; k++)
+        if (objects[k])
+            adopt_object(objects[k], interface);
+}
+
+static void bridge_adopt_by_iid(const GUID *iid, void **object);
+
+// The game called `target`, an address that is no guest function. Answers whether it was one of DXMT's.
+static int call_known_function(CPU *c, uint64_t target) {
+    KnownFunction *function = find_known(target);
+    if (!function)
+        return 0;
+    function->shim(c, target);
+    c->rsp += 8;   // the return address the game's call pushed
+    return 1;
+}
+
+#include "d3d11_thunks.h"
+
+static void bridge_adopt_by_iid(const GUID *iid, void **object) {
+    if (!object || !*object)
+        return;
+    size_t interface_count = sizeof bridge_interfaces / sizeof bridge_interfaces[0];
+    for (size_t k = 0; k < interface_count; k++)
+        if (!memcmp(iid, &bridge_interfaces[k]->iid, sizeof *iid)) {
+            adopt_object(*object, bridge_interfaces[k]);
+            return;
+        }
+    rt_log("[d3d11] the game was given an interface the bridge has no shims for: "
+           "{%08x-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x}\n",
+           (unsigned)iid->Data1, iid->Data2, iid->Data3, iid->Data4[0], iid->Data4[1], iid->Data4[2], iid->Data4[3],
+           iid->Data4[4], iid->Data4[5], iid->Data4[6], iid->Data4[7]);
+}
+
+// ---------------- descriptions with text ----------------
+// DXGI_ADAPTER_DESC (and 1, 2, 3) and DXGI_OUTPUT_DESC (and 1) start with a name in WCHARs. The host's WCHAR is
+// 32 bits and the guest's 16, so the host's structures are larger: DXMT fills one of its own and the guest's gets
+// the name, and then what follows it as it is (both have it at a multiple of 8 bytes, so it is laid out the same).
+//
+// The name itself is stored in two ways. An output's is text in the host's WCHARs. An adapter's is the graphics
+// device's name as UTF-16, which DXMT's native build writes into the start of its wider array as it is
+// (dxgi_adapter.cpp): those bytes are already what the guest reads. (A name set with DXMT's dxgi.customDeviceDesc
+// option is in host WCHARs instead, and would reach the game cut off after its first character.)
+typedef enum { NAME_IN_HOST_WCHARS, NAME_IN_HOST_WCHARS } NameKind;
+
+static void copy_description(void *guest, const void *host, size_t host_size, size_t characters, NameKind kind) {
+    uint16_t *guest_name = guest;
+    if (kind == NAME_IN_HOST_WCHARS) {
+        memcpy(guest_name, host, characters * sizeof *guest_name);
+    } else {
+        const wchar_t *host_name = host;
+        for (size_t k = 0; k < characters; k++)
+            guest_name[k] = (uint16_t)host_name[k];
+    }
+    size_t host_name_size = characters * sizeof(wchar_t);
+    memcpy(guest_name + characters, (const char *)host + host_name_size, host_size - host_name_size);
+}
+
+#define DESCRIPTION_SHIM(shim, type, characters, kind)                                                                 \
+    static void shim(CPU *c, uint64_t target) {                                                                        \
+        type description;                                                                                              \
+        memset(&description, 0, sizeof description);                                                                   \
+        void *guest = ARGUMENT(void *, 1);                                                                             \
+        HRESULT result = ((HRESULT (*)(void *, type *))target)(ARGUMENT(void *, 0), guest ? &description : NULL);      \
+        if (SUCCEEDED(result) && guest)                                                                                \
+            copy_description(guest, &description, sizeof description, characters, kind);                               \
+        RETURN(result);                                                                                                \
+    }
+
+DESCRIPTION_SHIM(T_IDXGIAdapter_GetDesc, DXGI_ADAPTER_DESC, 128, NAME_IN_HOST_WCHARS)
+DESCRIPTION_SHIM(T_IDXGIAdapter1_GetDesc1, DXGI_ADAPTER_DESC1, 128, NAME_IN_HOST_WCHARS)
+DESCRIPTION_SHIM(T_IDXGIAdapter2_GetDesc2, DXGI_ADAPTER_DESC2, 128, NAME_IN_HOST_WCHARS)
+DESCRIPTION_SHIM(T_IDXGIAdapter4_GetDesc3, DXGI_ADAPTER_DESC3, 128, NAME_IN_HOST_WCHARS)
+DESCRIPTION_SHIM(T_IDXGIOutput_GetDesc, DXGI_OUTPUT_DESC, 32, NAME_IN_HOST_WCHARS)
+
+extern void *rt_window_metal_layer(uint64_t hwnd);
+
+static void T_IDXGIFactory_CreateSwapChain(CPU *c, uint64_t target) {
+    DXGI_SWAP_CHAIN_DESC desc;
+    const DXGI_SWAP_CHAIN_DESC *in_desc = ARGUMENT(const DXGI_SWAP_CHAIN_DESC *, 2);
+    if (in_desc) {
+        desc = *in_desc;
+        void *sdl_win = rt_window_metal_layer((uint64_t)(uintptr_t)desc.OutputWindow);
+        rt_log("[d3d11] CreateSwapChain hwnd=0x%llx -> sdl_win=%p (%ux%u)\n",
+               (unsigned long long)(uintptr_t)desc.OutputWindow, sdl_win,
+               desc.BufferDesc.Width, desc.BufferDesc.Height);
+        if (sdl_win) desc.OutputWindow = (HWND)sdl_win;
+    }
+    IDXGISwapChain **out = ARGUMENT(IDXGISwapChain **, 3);
+    HRESULT result = ((HRESULT (*)(void *, void *, const DXGI_SWAP_CHAIN_DESC *, IDXGISwapChain **))target)(
+        ARGUMENT(void *, 0), ARGUMENT(void *, 1), in_desc ? &desc : NULL, out);
+    if (SUCCEEDED(result))
+        bridge_adopt((void **)out, 1, &I_IDXGISwapChain);
+    RETURN(result);
+}
+
+static void T_IDXGIFactory2_CreateSwapChainForHwnd(CPU *c, uint64_t target) {
+    uint64_t hwnd = (uint64_t)(uintptr_t)ARGUMENT(void *, 2);
+    void *sdl_win = rt_window_metal_layer(hwnd);
+    IDXGISwapChain1 **out = ARGUMENT(IDXGISwapChain1 **, 6);
+    HRESULT result = ((HRESULT (*)(void *, void *, HWND, const void *, const void *, void *, IDXGISwapChain1 **))target)(
+        ARGUMENT(void *, 0), ARGUMENT(void *, 1), (HWND)(sdl_win ? sdl_win : (void *)(uintptr_t)hwnd),
+        ARGUMENT(const void *, 3), ARGUMENT(const void *, 4), ARGUMENT(void *, 5), out);
+    if (SUCCEEDED(result))
+        bridge_adopt((void **)out, 1, &I_IDXGISwapChain1);
+    RETURN(result);
+}
+
+DESCRIPTION_SHIM(T_IDXGIOutput6_GetDesc1, DXGI_OUTPUT_DESC1, 32, NAME_IN_HOST_WCHARS)
+
+// ---------------- DXMT's libraries ----------------
+
+typedef HRESULT (*CreateDeviceFunction)(IDXGIAdapter *, D3D_DRIVER_TYPE, HMODULE, UINT, const D3D_FEATURE_LEVEL *, UINT,
+                                        UINT, ID3D11Device **, D3D_FEATURE_LEVEL *, ID3D11DeviceContext **);
+typedef HRESULT (*CreateDeviceAndSwapChainFunction)(IDXGIAdapter *, D3D_DRIVER_TYPE, HMODULE, UINT,
+                                                    const D3D_FEATURE_LEVEL *, UINT, UINT, const DXGI_SWAP_CHAIN_DESC *,
+                                                    IDXGISwapChain **, ID3D11Device **, D3D_FEATURE_LEVEL *,
+                                                    ID3D11DeviceContext **);
+typedef HRESULT (*CreateFactoryFunction)(REFIID, void **);
+typedef HRESULT (*CreateFactory2Function)(UINT, REFIID, void **);
+
+static CreateDeviceFunction host_create_device;
+static CreateDeviceAndSwapChainFunction host_create_device_and_swap_chain;
+static CreateFactoryFunction host_create_factory;
+static CreateFactoryFunction host_create_factory1;
+static CreateFactory2Function host_create_factory2;
+static pthread_once_t libraries_once = PTHREAD_ONCE_INIT;
+
+static void open_libraries(void) {
+    setenv("DXVK_WSI_DRIVER", "SDL3", 1);
+    setenv("DXVK_LOG_LEVEL", "info", 1);
+    void *dxgi = dlopen("libdxvk_dxgi.so", RTLD_NOW | RTLD_GLOBAL);
+    if (!dxgi) rt_log("[d3d11] dlopen libdxvk_dxgi.so failed: %s\n", dlerror());
+    void *d3d11 = dlopen("libdxvk_d3d11.so", RTLD_NOW | RTLD_GLOBAL);
+    if (!d3d11) rt_log("[d3d11] dlopen libdxvk_d3d11.so failed: %s\n", dlerror());
+    if (!dxgi || !d3d11) return;
+    host_create_device = (CreateDeviceFunction)dlsym(d3d11, "D3D11CreateDevice");
+    host_create_device_and_swap_chain = (CreateDeviceAndSwapChainFunction)dlsym(d3d11, "D3D11CreateDeviceAndSwapChain");
+    host_create_factory = (CreateFactoryFunction)dlsym(dxgi, "CreateDXGIFactory");
+    host_create_factory1 = (CreateFactoryFunction)dlsym(dxgi, "CreateDXGIFactory1");
+    host_create_factory2 = (CreateFactory2Function)dlsym(dxgi, "CreateDXGIFactory2");
+    rt_unknown_call = call_known_function;
+    rt_log("[d3d11] Direct3D 11 on DXVK-Native (Vulkan/SDL3) ready!\n");
+}
+
+#define E_FAIL_GUEST 0x80004005u
+
+// ---------------- the DLLs' exports ----------------
+
+// HRESULT D3D11CreateDevice(adapter, driver type, software, flags, feature levels, their count, SDK version,
+//                           device out, feature level out, immediate context out)
+void I_d3d11_dll_D3D11CreateDevice(CPU *c) {
+    pthread_once(&libraries_once, open_libraries);
+    if (!host_create_device) {
+        RET(E_FAIL_GUEST);
+        return;
+    }
+    ID3D11Device **device = ARGUMENT(ID3D11Device **, 7);
+    ID3D11DeviceContext **context = ARGUMENT(ID3D11DeviceContext **, 9);
+    HRESULT result = host_create_device(ARGUMENT(IDXGIAdapter *, 0), ARGUMENT(D3D_DRIVER_TYPE, 1), ARGUMENT(HMODULE, 2),
+                                        ARGUMENT(UINT, 3), ARGUMENT(const D3D_FEATURE_LEVEL *, 4), ARGUMENT(UINT, 5),
+                                        ARGUMENT(UINT, 6), device, ARGUMENT(D3D_FEATURE_LEVEL *, 8), context);
+    if (SUCCEEDED(result)) {
+        bridge_adopt((void **)device, 1, &I_ID3D11Device);
+        bridge_adopt((void **)context, 1, &I_ID3D11DeviceContext);
+    }
+    RETURN(result);
+}
+
+// HRESULT D3D11CreateDeviceAndSwapChain(the same first seven, swap chain description, swap chain out, device out,
+//                                       feature level out, immediate context out)
+void I_d3d11_dll_D3D11CreateDeviceAndSwapChain(CPU *c) {
+    pthread_once(&libraries_once, open_libraries);
+    if (!host_create_device_and_swap_chain) {
+        RET(E_FAIL_GUEST);
+        return;
+    }
+    DXGI_SWAP_CHAIN_DESC desc;
+    const DXGI_SWAP_CHAIN_DESC *in_desc = ARGUMENT(const DXGI_SWAP_CHAIN_DESC *, 7);
+    if (in_desc) {
+        desc = *in_desc;
+        void *sdl_win = rt_window_metal_layer((uint64_t)(uintptr_t)desc.OutputWindow);
+        if (sdl_win) desc.OutputWindow = (HWND)sdl_win;
+    }
+    IDXGISwapChain **swap_chain = ARGUMENT(IDXGISwapChain **, 8);
+    ID3D11Device **device = ARGUMENT(ID3D11Device **, 9);
+    ID3D11DeviceContext **context = ARGUMENT(ID3D11DeviceContext **, 11);
+    HRESULT result = host_create_device_and_swap_chain(
+        ARGUMENT(IDXGIAdapter *, 0), ARGUMENT(D3D_DRIVER_TYPE, 1), ARGUMENT(HMODULE, 2), ARGUMENT(UINT, 3),
+        ARGUMENT(const D3D_FEATURE_LEVEL *, 4), ARGUMENT(UINT, 5), ARGUMENT(UINT, 6),
+        in_desc ? &desc : NULL, swap_chain, device, ARGUMENT(D3D_FEATURE_LEVEL *, 10), context);
+    if (SUCCEEDED(result)) {
+        bridge_adopt((void **)swap_chain, 1, &I_IDXGISwapChain);
+        bridge_adopt((void **)device, 1, &I_ID3D11Device);
+        bridge_adopt((void **)context, 1, &I_ID3D11DeviceContext);
+    }
+    RETURN(result);
+}
+
+// After open_libraries.
+static void create_factory(CPU *c, CreateFactoryFunction create) {
+    if (!create) {
+        RET(E_FAIL_GUEST);
+        return;
+    }
+    HRESULT result = create(ARGUMENT(REFIID, 0), ARGUMENT(void **, 1));
+    if (SUCCEEDED(result))
+        bridge_adopt_by_iid(ARGUMENT(const GUID *, 0), ARGUMENT(void **, 1));
+    RETURN(result);
+}
+
+// HRESULT CreateDXGIFactory(interface ID, factory out)
+void I_dxgi_dll_CreateDXGIFactory(CPU *c) {
+    pthread_once(&libraries_once, open_libraries);
+    create_factory(c, host_create_factory);
+}
+
+void I_dxgi_dll_CreateDXGIFactory1(CPU *c) {
+    pthread_once(&libraries_once, open_libraries);
+    create_factory(c, host_create_factory1);
+}
+
+// HRESULT CreateDXGIFactory2(flags, interface ID, factory out)
+void I_dxgi_dll_CreateDXGIFactory2(CPU *c) {
+    pthread_once(&libraries_once, open_libraries);
+    if (!host_create_factory2) {
+        RET(E_FAIL_GUEST);
+        return;
+    }
+    HRESULT result = host_create_factory2(ARGUMENT(UINT, 0), ARGUMENT(REFIID, 1), ARGUMENT(void **, 2));
+    if (SUCCEEDED(result))
+        bridge_adopt_by_iid(ARGUMENT(const GUID *, 1), ARGUMENT(void **, 2));
+    RETURN(result);
+}

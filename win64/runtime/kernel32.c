@@ -1476,7 +1476,7 @@ static const char *known_dlls[] = { "kernel32",  "kernelbase", "ntdll",     "use
                                     "dbghelp",   "uxtheme",    "dwmapi",    "imm32",       "setupapi",
                                     "ws2_32",    "wsock32",    "winhttp",   "iphlpapi",    "steam_api64",
                                     "bink2w64",  "version",    "powrprof",  "combase",     "cchromaeditorlibrary",
-                                    "pdh",       "security",   "secur32",   "sspicli",     "mmdevapi",
+                                    "pdh",       "security",   "secur32",   "sspicli",     "mmdevapi", "dxgi", "d3d11",
                                     NULL };
 static void dll_base(const char *name, char *out, size_t size) {
     // "C:\x\KERNEL32.DLL" -> "kernel32"; api-ms-win-core-* -> kernel32
@@ -1623,6 +1623,11 @@ void I_kernel32_dll_FreeLibrary(CPU *c) {
 static void chroma_stub(CPU *c) {   // FALSE / RZRESULT 0 / NULL, depending on the export
     RET(0);
 }
+extern void I_dxgi_dll_CreateDXGIFactory(CPU *c);
+extern void I_dxgi_dll_CreateDXGIFactory1(CPU *c);
+extern void I_dxgi_dll_CreateDXGIFactory2(CPU *c);
+extern void I_d3d11_dll_D3D11CreateDevice(CPU *c);
+extern void I_d3d11_dll_D3D11CreateDeviceAndSwapChain(CPU *c);
 void I_kernel32_dll_GetProcAddress(CPU *c) {
     const GModule *translated = rt_module_at(A0);
     if (translated && A0 == translated->base) {   // translated DLL: its own export table
@@ -1636,6 +1641,22 @@ void I_kernel32_dll_GetProcAddress(CPU *c) {
         return;
     }
     const char *dll_name = module_name(A0);
+    if (dll_name && (A1 >> 16)) {
+        const char *proc = (const char *)PTR(A1);
+        gfn direct = NULL;
+        if (!strcmp(dll_name, "dxgi")) {
+            if (!strcmp(proc, "CreateDXGIFactory")) direct = I_dxgi_dll_CreateDXGIFactory;
+            else if (!strcmp(proc, "CreateDXGIFactory1")) direct = I_dxgi_dll_CreateDXGIFactory1;
+            else if (!strcmp(proc, "CreateDXGIFactory2")) direct = I_dxgi_dll_CreateDXGIFactory2;
+        } else if (!strcmp(dll_name, "d3d11")) {
+            if (!strcmp(proc, "D3D11CreateDevice")) direct = I_d3d11_dll_D3D11CreateDevice;
+            else if (!strcmp(proc, "D3D11CreateDeviceAndSwapChain")) direct = I_d3d11_dll_D3D11CreateDeviceAndSwapChain;
+        }
+        if (direct) {
+            RET(rt_host_fn(direct, strdup(proc)));
+            return;
+        }
+    }
     if (dll_name && !(A1 >> 16) && !strcmp(dll_name, "xaudio2_9")) {   // xaudio2_9redist.lib imports by ordinal
         static const char *by_ordinal[] = {
             NULL,       "XAudio2Create",     "CreateAudioReverb", "CreateAudioVolumeMeter",

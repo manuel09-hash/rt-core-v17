@@ -53,6 +53,16 @@ jobs:
           find ak_src -name '*.c' | sort | xargs -P $(nproc) -I{} sh -c 'f="$1"; out="build_ak/$(basename "$f" .c).o"; "$CC" -O1 -fPIC -c -DHOST_SDL3 -D__ANDROID__ -fno-strict-aliasing -fwrapv -Wno-everything -Iwin64/runtime -I. -Iak_src "$f" -o "$out"' _ {}
           echo "=== BATMANAK COMPILE: $(ls build_ak/*.o | wc -l) / $(ls ak_src/*.c | wc -l) ==="
 
+      - name: Download DXVK-Native Headers & Generate Thunks
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          DXVK_RUN=$(gh run list --workflow=build-dxvk-android.yml --status=success -L 1 --json databaseId -q '.[0].databaseId')
+          mkdir -p /tmp/dxvk
+          gh run download "$DXVK_RUN" -n dxvk-android-arm64 -D /tmp/dxvk
+          python3 win64/tools/gen_d3d11.py /tmp/dxvk/include/native/directx /tmp/dxvk/include/d3d11_thunks.h
+          ls -lh /tmp/dxvk/include/d3d11_thunks.h
+
       - name: Compile Runtime + SDL3 Host
         run: |
           NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
@@ -60,7 +70,7 @@ jobs:
           mkdir -p build_rt
           for f in win64/runtime/*.c host/sdl3/*.c game.c android_glue.c; do
             out="build_rt/$(echo "$f" | tr '/' '_').o"
-            "$CC" -O2 -fPIC -c -DHOST_SDL3 -D__ANDROID__ -Iwin64/runtime -I. -I/tmp/Vulkan-Headers/include -I/tmp/SDL/include "$f" -o "$out"
+            "$CC" -O2 -fPIC -c -DHOST_SDL3 -D__ANDROID__ -Iwin64/runtime -I. -I/tmp/Vulkan-Headers/include -I/tmp/SDL/include -I/tmp/dxvk/include -I/tmp/dxvk/include/native/directx -I/tmp/dxvk/include/native/windows "$f" -o "$out"
           done
           echo "Runtime compiled: $(ls build_rt/*.o | wc -l) objects"
 

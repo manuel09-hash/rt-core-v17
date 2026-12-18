@@ -26,9 +26,12 @@ jobs:
           RUN_ID=$(gh run list --workflow=build-batmanak-android.yml --status=success -L 1 --json databaseId -q '.[0].databaseId')
           mkdir -p prebuilt
           gh run download "$RUN_ID" -n arkham-knight-android-arm64 -D prebuilt
+          DXVK_RUN=$(gh run list --workflow=build-dxvk-android.yml --status=success -L 1 --json databaseId -q ".[0].databaseId")
+          gh run download "$DXVK_RUN" -n dxvk-android-arm64 -D prebuilt/dxvk
+          find prebuilt/dxvk -name "*.so" -exec cp -v {} prebuilt/ \;
           find prebuilt -name "*.so" -exec mv -n {} prebuilt/ \;
           NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
-          "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded prebuilt/libarkham_knight.so prebuilt/libSDL3.so
+          "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded prebuilt/libarkham_knight.so prebuilt/libSDL3.so prebuilt/libdxvk_dxgi.so prebuilt/libdxvk_d3d11.so
           ls -lh prebuilt/
 
       - name: Get SDL3 Android Project & Build libmain.so
@@ -53,7 +56,7 @@ jobs:
           cp /tmp/SDL/android-project/gradlew android_app/
           chmod +x android_app/gradlew
 
-          cp prebuilt/libSDL3.so prebuilt/libarkham_knight.so prebuilt/libmain.so \
+          cp prebuilt/libSDL3.so prebuilt/libarkham_knight.so prebuilt/libmain.so prebuilt/libdxvk_dxgi.so prebuilt/libdxvk_d3d11.so \
             android_app/app/src/main/jniLibs/arm64-v8a/
 
           cat << 'JAVA' > android_app/app/src/main/java/com/arkhamrecomp/android/ArkhamActivity.java
