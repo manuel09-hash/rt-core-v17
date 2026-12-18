@@ -22,7 +22,9 @@
 #include <unistd.h>
 #include <sys/stat.h>
 #include <limits.h>
+#ifdef __APPLE__
 #include <mach-o/dyld.h>
+#endif
 
 #define KOSMICKRISP_ICD "/usr/local/share/vulkan/icd.d/libkosmickrisp_icd.json"
 
@@ -84,6 +86,7 @@ static void vk_open(void) {
     // Steam's overlay (gameoverlayrenderer.dylib, inserted when Steam launches the game) draws in its hook on
     // -[MTLCommandBuffer presentDrawable:]; KosmicKrisp presents the Metal 4 way, which that hook never sees.
     // patches/mesa/0002 then presents through a Metal 3 command buffer instead.
+#ifdef __APPLE__
     uint32_t image_count = _dyld_image_count();
     for (uint32_t i = 0; i < image_count; i++) {
         const char *image_name = _dyld_get_image_name(i);
@@ -93,13 +96,14 @@ static void vk_open(void) {
             break;
         }
     }
+#endif
 #ifdef HOST_IOS
     // no loader on iOS: the app's own KosmicKrisp (vulkan_ios.m)
     host_get_instance_proc_addr = vk_ios_open_driver();
     return;
 #endif
     // RT_VULKAN_LIB=path: the Vulkan loader to try first
-    const char *loaders[] = { getenv("RT_VULKAN_LIB"), loader[0] ? loader : NULL, "/usr/local/lib/libvulkan.1.dylib",
+    const char *loaders[] = { getenv("RT_VULKAN_LIB"), loader[0] ? loader : NULL, "libvulkan.so", "/usr/local/lib/libvulkan.1.dylib",
                               "libvulkan.1.dylib" };
     for (size_t i = 0; i < sizeof loaders / sizeof *loaders; i++) {
         if (!loaders[i])

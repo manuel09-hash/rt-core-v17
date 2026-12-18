@@ -23,6 +23,12 @@
 #include <strings.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
+#ifndef __APPLE__
+#define st_atimespec st_atim
+#define st_mtimespec st_mtim
+#define st_ctimespec st_ctim
+#define st_birthtimespec st_ctim
+#endif
 #include <time.h>
 #include <unistd.h>
 #ifndef __APPLE__

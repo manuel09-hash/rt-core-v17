@@ -1,3 +1,15 @@
+#ifndef __APPLE__
+#include <pthread.h>
+#include <time.h>
+static inline int pthread_cond_timedwait_relative_np(pthread_cond_t *c, pthread_mutex_t *m, const struct timespec *rel) {
+    struct timespec abs;
+    clock_gettime(CLOCK_REALTIME, &abs);
+    abs.tv_sec += rel->tv_sec;
+    abs.tv_nsec += rel->tv_nsec;
+    if (abs.tv_nsec >= 1000000000L) { abs.tv_sec++; abs.tv_nsec -= 1000000000L; }
+    return pthread_cond_timedwait(c, m, &abs);
+}
+#endif
 // Win32 and C runtime functions first needed by SILENT HILL 2: time, locale names, process and system queries, NUMA,
 // one-time initialization, consoles, and the small CRT entries the engine's startup touches.
 #include "rt.h"

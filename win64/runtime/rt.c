@@ -19,7 +19,12 @@
 #include "host/dialog.h"
 #include "host/hash.h"
 #include "host/process.h"
+#ifdef __APPLE__
 #include <crt_externs.h>
+#else
+extern char **environ;
+static inline char ***_NSGetEnviron(void) { return &environ; }
+#endif
 #include <unistd.h>
 
 int rt_strict;   // RT_STRICT=1: abort on unimplemented imports

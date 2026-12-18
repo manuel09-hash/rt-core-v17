@@ -1,4 +1,9 @@
+#ifdef __APPLE__
 #include <crt_externs.h>
+#else
+extern char **environ;
+static inline char ***_NSGetEnviron(void) { return &environ; }
+#endif
 #include <spawn.h>
 // Entry point: load the recompiled game image and run the game's CRT entry point. Game-specific names come from
 // rt_game (game.h).
