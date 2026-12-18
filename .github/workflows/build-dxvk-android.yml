@@ -26,24 +26,35 @@ jobs:
       - name: Patch DXVK for Android ARM64
         run: |
           cd dxvk
-          # Android uses libvulkan.so (not .so.1) and libSDL3.so (not .so.0)
           sed -i 's/libvulkan\.so\.1/libvulkan.so/g' src/vulkan/vulkan_loader.cpp
           sed -i 's/libSDL3\.so\.0/libSDL3.so/g' src/wsi/sdl3/wsi_platform_sdl3.cpp
-          # Android NDK doesn't have pthread_setaffinity_np or shm_open
-          grep -rn "libvulkan.so\|libSDL3.so" src/vulkan/vulkan_loader.cpp src/wsi/sdl3/wsi_platform_sdl3.cpp
 
-      - name: Create Meson cross-file for Android ARM64
+      - name: Create pkg-config & Meson cross-file for Android ARM64
         run: |
           NDK="$ANDROID_NDK_LATEST_HOME"
           TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
           SDL3_INC="$(pwd)/sdl3/include"
+          mkdir -p "$(pwd)/pkgconfig"
+          cat << PC > "$(pwd)/pkgconfig/sdl3.pc"
+          prefix=/usr
+          includedir=$SDL3_INC
+          Name: sdl3
+          Description: Simple DirectMedia Layer 3 (headers for dlopen)
+          Version: 3.2.8
+          Cflags: -I\${includedir}
+          PC
+
           cat << CROSS > android-arm64.txt
           [binaries]
           c = '$TOOLCHAIN/aarch64-linux-android29-clang'
           cpp = '$TOOLCHAIN/aarch64-linux-android29-clang++'
           ar = '$TOOLCHAIN/llvm-ar'
           strip = '$TOOLCHAIN/llvm-strip'
+          pkgconfig = '/usr/bin/pkg-config'
           glslang = '/usr/bin/glslangValidator'
+
+          [properties]
+          pkg_config_libdir = '$(pwd)/pkgconfig'
 
           [built-in options]
           c_args = ['-I$SDL3_INC', '-D__ANDROID__']
