@@ -20,7 +20,7 @@ jobs:
           echo "Using NDK compiler: $CC"
           PASS=0; FAIL=0
           mkdir -p build_obj
-          for f in win64/runtime/*.c; do
+          for f in win64/runtime/*.c host/sdl3/*.c; do
             name=$(basename "$f")
             if "$CC" -O2 -c -DHOST_SDL3 -D__ANDROID__ \
               -Iwin64/runtime -I. -I/tmp/Vulkan-Headers/include -I/tmp/SDL/include \
