@@ -893,6 +893,7 @@ void rt_reexec_fixed_layout(char **argv) {
         return;
     posix_spawn(NULL, path, NULL, &attr, argv, *_NSGetEnviron());
     rt_log("[rt] re-exec without ASLR failed; continuing\n");
+#endif
 }
 
 // ---------------- watchdog (RT_WATCHDOG=seconds): periodic dump of what every guest thread is doing ----------------
