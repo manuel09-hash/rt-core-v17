@@ -810,8 +810,13 @@ uint64_t guest_call(CPU *c, uint64_t addr, int nargs, const uint64_t *args) {
 static void crash(int sig, siginfo_t *info, void *context_arg) {
     CPU *c = rt_cur();
     ucontext_t *context = context_arg;
+#ifdef __APPLE__
     uint64_t pc = context->uc_mcontext->__ss.__pc;
     uint64_t lr = context->uc_mcontext->__ss.__lr;
+#else
+    uint64_t pc = (uint64_t)context->uc_mcontext.pc;
+    uint64_t lr = (uint64_t)context->uc_mcontext.regs[30];
+#endif
     Dl_info symbol;
     if (dladdr((void *)pc, &symbol) && symbol.dli_sname)
         rt_log("[rt] native pc in %s+0x%llx\n", symbol.dli_sname,

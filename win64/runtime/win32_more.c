@@ -3,7 +3,7 @@
 #include <sys/time.h>
 static inline int futimes(int fd, const struct timeval tv[2]) {
     if (!tv) return futimens(fd, NULL);
-    struct timespec ts[2] = {{tv[0].tv_sec, tv[0].tv_usec * 1000L}, {tv <inline-citation-chip>1</inline-citation-chip>.tv_sec, tv <inline-citation-chip>1</inline-citation-chip>.tv_usec * 1000L}};
+    struct timespec ts[2] = {{tv[0].tv_sec, tv[0].tv_usec * 1000L}, {(tv + 1)->tv_sec, (tv + 1)->tv_usec * 1000L}};
     return futimens(fd, ts);
 }
 #endif
