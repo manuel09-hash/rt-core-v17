@@ -23,7 +23,10 @@
 #include <time.h>
 #include <unistd.h>
 #include <wctype.h>
-#include <malloc/malloc.h>
+#include <malloc.h>
+#ifndef __APPLE__
+#define malloc_size malloc_usable_size
+#endif
 #include "rt.h"
 #include "handles.h"
 #include "ucrt.h"

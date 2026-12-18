@@ -733,7 +733,7 @@ static void *audio_main(void *arg) {
     rt_thread_signals();
     rt_set_cur(engine->cpu);
     int have_out = out_open();
-    pthread_setname_np(have_out ? "XAudio2" : "XAudio2 (silent)");
+    pthread_setname_np(pthread_self(), have_out ? "XAudio2" : "XAudio2 (silent)");
     rt_log("[xaudio2] output: %s\n", have_out ? "CoreAudio, 48 kHz stereo" : "none (silent timing)");
     uint64_t next = host_uptime_ns();
     for (;;) {

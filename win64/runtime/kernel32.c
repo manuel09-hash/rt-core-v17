@@ -7,7 +7,10 @@
 #include <time.h>
 #include <unistd.h>
 #include "host/time.h"
-#include <malloc/malloc.h>
+#include <malloc.h>
+#ifndef __APPLE__
+#define malloc_size malloc_usable_size
+#endif
 #include <sched.h>
 #include <errno.h>
 

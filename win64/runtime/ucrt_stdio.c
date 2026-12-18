@@ -10,6 +10,12 @@
 #include <fnmatch.h>
 #include <string.h>
 #include <sys/stat.h>
+#ifndef __APPLE__
+#define st_atimespec st_atim
+#define st_mtimespec st_mtim
+#define st_ctimespec st_ctim
+#define st_birthtimespec st_ctim
+#endif
 #include <unistd.h>
 #include "rt.h"
 #include "handles.h"

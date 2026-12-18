@@ -108,7 +108,7 @@ static socklen_t addr_in(uint64_t guest_addr, uint32_t len, struct sockaddr_stor
     uint16_t family = rd16(guest_addr);
     if (family == AF_INET && len >= 16) {
         struct sockaddr_in *host = (struct sockaddr_in *)out;
-        host->sin_len = sizeof *host;
+        // no sin_len
         host->sin_family = AF_INET;
         memcpy(&host->sin_port, PTR(guest_addr + 2), 2);
         memcpy(&host->sin_addr, PTR(guest_addr + 4), 4);
@@ -116,7 +116,7 @@ static socklen_t addr_in(uint64_t guest_addr, uint32_t len, struct sockaddr_stor
     }
     if (family == W_AF_INET6 && len >= 28) {   // sin6_port +2, sin6_flowinfo +4, sin6_addr +8, sin6_scope_id +24
         struct sockaddr_in6 *host = (struct sockaddr_in6 *)out;
-        host->sin6_len = sizeof *host;
+        // no sin6_len
         host->sin6_family = AF_INET6;
         memcpy(&host->sin6_port, PTR(guest_addr + 2), 2);
         memcpy(&host->sin6_flowinfo, PTR(guest_addr + 4), 4);
@@ -1975,7 +1975,7 @@ void I_iphlpapi_dll_GetBestInterface(CPU *c) {
         return;
     }
     int fd = socket(AF_INET, SOCK_DGRAM, 0);
-    struct sockaddr_in dest_addr = { .sin_len = sizeof dest_addr,
+    struct sockaddr_in dest_addr = { 
                                      .sin_family = AF_INET,
                                      .sin_port = htons(DISCARD_PORT) };
     dest_addr.sin_addr.s_addr = dest ? dest : htonl(ANY_PUBLIC_IPV4);

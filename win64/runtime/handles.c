@@ -220,7 +220,7 @@ uint32_t h_wait(int count, const uint64_t *handles, int all, uint32_t ms) {
     note_wait(tid, count, handles, all, ms);
     struct timespec until;
     deadline(&until, ms);
-    int on_main = pthread_main_np();
+    int on_main = (getpid() == gettid());
     static uint64_t next_pump;   // main thread only
     pthread_cond_t *cv = self_cv();
     WNode nodes[MAXIMUM_WAIT_OBJECTS];
