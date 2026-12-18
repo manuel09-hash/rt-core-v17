@@ -386,7 +386,7 @@ static int guest_reserved;
 // 0x140000000 (-segaddr __GUEST). dyld maps it before any allocator runs, so nothing else can land
 // there. With ASLR on it slides elsewhere, and rt_reexec_fixed_layout() restarts without ASLR.
 #define GUEST_SEGMENT_SIZE 0x18000000
-#ifdef HOST_IOS
+#if defined(HOST_IOS) || !defined(__APPLE__)
 // iOS loads an app at a random address and an app can't restart itself, so a segment would never be at the
 // range: there is none, and reserve_guest_range maps the range itself, at startup, before anything else takes it.
 #define rt_guest_segment ((char *)NULL)
@@ -467,7 +467,7 @@ void rt_load_image(const char *path) {
 // keeps the cache from loading at all. DLLs are translated rebased into this range (--rebase).
 #define DLL_SEGMENT_BASE 0x160000000ull
 #define DLL_SEGMENT_SIZE 0x4000000ull
-#ifdef HOST_IOS
+#if defined(HOST_IOS) || !defined(__APPLE__)
 // iOS (see rt_guest_segment): the range is mapped at startup instead, and this is where it is, if it was free
 static char *rt_dll_segment;
 __attribute__((constructor(101))) static void reserve_dll_range(void) {
