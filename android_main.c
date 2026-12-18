@@ -8,7 +8,6 @@
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "ArkhamRecomp", __VA_ARGS__)
 
-// Defined in libarkham_knight.so (win64/runtime/boot.c)
 extern int main(int argc, char **argv);
 
 static void mkdirs(const char *path) {
@@ -22,33 +21,25 @@ static void mkdirs(const char *path) {
 
 int SDL_main(int argc, char *argv[]) {
     (void)argc; (void)argv;
-    const char *ext = SDL_GetAndroidExternalStoragePath();
-    if (!ext || !*ext) ext = SDL_GetAndroidInternalStoragePath();
-    if (!ext || !*ext) ext = "/data/local/tmp";
-
-    setenv("HOME", ext, 1);
+    const char *home = "/storage/emulated/0/Download/ArkhamKnightRecomp";
+    setenv("HOME", home, 1);
 
     char p[1024];
-    snprintf(p, sizeof p, "%s/Library/Logs", ext);
+    snprintf(p, sizeof p, "%s/Library/Logs", home);
     mkdirs(p);
-    snprintf(p, sizeof p, "%s/Library/Application Support/ArkhamKnightRecomp", ext);
+    snprintf(p, sizeof p, "%s/Library/Application Support/ArkhamKnightRecomp", home);
     mkdirs(p);
 
-    // Search common locations for the game folder
+    const char *candidates[] = {
+        "/storage/emulated/0/Download/1DM/Compressed/Batman-AK-SteamRIP.com/game",
+        "/storage/emulated/0/BatmanArkhamKnight",
+        "/storage/emulated/0/Games/BatmanArkhamKnight",
+    };
+
     char game_dir[1024];
     char exe_path[1024];
-    const char *candidates[] = {
-        NULL, // filled with <ext>/game
-        "/sdcard/BatmanArkhamKnight",
-        "/sdcard/Games/BatmanArkhamKnight",
-        "/sdcard/Download/BatmanArkhamKnight",
-    };
-    char ext_game[1024];
-    snprintf(ext_game, sizeof ext_game, "%s/game", ext);
-    candidates[0] = ext_game;
-
     int found = 0;
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 3; i++) {
         snprintf(exe_path, sizeof exe_path, "%s/Binaries/Win64/BatmanAK.exe", candidates[i]);
         if (access(exe_path, R_OK) == 0) {
             snprintf(game_dir, sizeof game_dir, "%s", candidates[i]);
@@ -58,11 +49,11 @@ int SDL_main(int argc, char *argv[]) {
     }
 
     if (!found) {
-        LOGI("BatmanAK.exe not found! Put game files in: %s", ext_game);
+        LOGI("BatmanAK.exe not found! Grant All Files Access or check game folder.");
         SDL_ShowSimpleMessageBox(
             SDL_MESSAGEBOX_INFORMATION,
             "Batman: Arkham Knight Recomp",
-            "Place BatmanAK PC files in Android/data/com.arkhamrecomp.android/files/game/",
+            "Could not read BatmanAK.exe. Make sure All Files Access permission is enabled in Android Settings.",
             NULL
         );
         return 0;
