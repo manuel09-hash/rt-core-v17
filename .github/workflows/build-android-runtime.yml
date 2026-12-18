@@ -11,7 +11,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Get SDL3 Headers
-        run: git clone --depth 1 https://github.com/libsdl-org/SDL.git /tmp/SDL
+        run: git clone --depth 1 https://github.com/libsdl-org/SDL.git /tmp/SDL && git clone --depth 1 https://github.com/KhronosGroup/Vulkan-Headers.git /tmp/Vulkan-Headers
 
       - name: Test-Compile Win64 Runtime with Android NDK (ARM64)
         run: |
@@ -23,7 +23,7 @@ jobs:
           for f in win64/runtime/*.c; do
             name=$(basename "$f")
             if "$CC" -O2 -c -DHOST_SDL3 -D__ANDROID__ \
-              -Iwin64/runtime -I. -I/tmp/SDL/include \
+              -Iwin64/runtime -I. -I/tmp/Vulkan-Headers/include -I/tmp/SDL/include \
               "$f" -o "build_obj/${name}.o" 2> "build_obj/${name}.err"; then
               echo "PASS: $name"
               PASS=$((PASS+1))

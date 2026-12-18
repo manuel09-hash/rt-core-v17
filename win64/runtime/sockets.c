@@ -909,6 +909,7 @@ void I_iphlpapi_dll_GetAdaptersAddresses(CPU *c) {
                 if (ifa->ifa_data)
                     mtu = (int)((struct if_data *)ifa->ifa_data)->ifi_mtu;
             }
+#endif
         }
         wr32(adapter + AA_LENGTH, AA_SIZE);
         wr32(adapter + AA_IF_INDEX, if_index);
