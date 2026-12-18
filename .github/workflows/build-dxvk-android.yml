@@ -1,0 +1,88 @@
+name: Build DXVK-Native Android ARM64
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-dxvk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y meson ninja-build glslang-tools cmake pkg-config
+
+      - name: Clone DXVK & SDL3 headers
+        run: |
+          git clone --depth 1 --branch v2.6.1 https://github.com/doitsujin/dxvk.git dxvk
+          cd dxvk
+          git submodule update --init --depth 1 include/vulkan include/spirv
+          cd ..
+          git clone --depth 1 --branch release-3.2.8 https://github.com/libsdl-org/SDL.git sdl3
+
+      - name: Patch DXVK for Android ARM64
+        run: |
+          cd dxvk
+          # Android uses libvulkan.so (not .so.1) and libSDL3.so (not .so.0)
+          sed -i 's/libvulkan\.so\.1/libvulkan.so/g' src/vulkan/vulkan_loader.cpp
+          sed -i 's/libSDL3\.so\.0/libSDL3.so/g' src/wsi/sdl3/wsi_platform_sdl3.cpp
+          # Android NDK doesn't have pthread_setaffinity_np or shm_open
+          grep -rn "libvulkan.so\|libSDL3.so" src/vulkan/vulkan_loader.cpp src/wsi/sdl3/wsi_platform_sdl3.cpp
+
+      - name: Create Meson cross-file for Android ARM64
+        run: |
+          NDK="$ANDROID_NDK_LATEST_HOME"
+          TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          SDL3_INC="$(pwd)/sdl3/include"
+          cat << CROSS > android-arm64.txt
+          [binaries]
+          c = '$TOOLCHAIN/aarch64-linux-android29-clang'
+          cpp = '$TOOLCHAIN/aarch64-linux-android29-clang++'
+          ar = '$TOOLCHAIN/llvm-ar'
+          strip = '$TOOLCHAIN/llvm-strip'
+          glslang = '/usr/bin/glslangValidator'
+
+          [built-in options]
+          c_args = ['-I$SDL3_INC', '-D__ANDROID__']
+          cpp_args = ['-I$SDL3_INC', '-D__ANDROID__', '-Wno-unused-command-line-argument']
+          cpp_link_args = ['-static-libstdc++', '-llog', '-landroid']
+
+          [host_machine]
+          system = 'android'
+          cpu_family = 'aarch64'
+          cpu = 'aarch64'
+          endian = 'little'
+          CROSS
+
+      - name: Configure & Build DXVK-Native (D3D11 + DXGI + SDL3)
+        run: |
+          meson setup dxvk_build dxvk \
+            --cross-file android-arm64.txt \
+            --buildtype release \
+            -Denable_d3d8=false \
+            -Denable_d3d9=false \
+            -Denable_d3d10=false \
+            -Denable_d3d11=true \
+            -Denable_dxgi=true \
+            -Dnative_sdl3=enabled \
+            -Dnative_sdl2=disabled \
+            -Dnative_glfw=disabled \
+            -Dbuild_id=false
+          ninja -C dxvk_build -j$(nproc)
+
+      - name: Generate d3d11_thunks.h & Package Artifacts
+        run: |
+          mkdir -p out/lib out/include
+          find dxvk_build -name "libdxvk_*.so" -exec cp -v {} out/lib/ \;
+          cp -r dxvk/include/native out/include/
+          python3 win64/tools/gen_d3d11.py dxvk/include/native/directx out/include/d3d11_thunks.h
+          ls -lh out/lib/ out/include/d3d11_thunks.h
+
+      - name: Upload DXVK-Native Android ARM64
+        uses: actions/upload-artifact@v4
+        with:
+          name: dxvk-android-arm64
+          path: out/
