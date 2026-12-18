@@ -1,5 +1,7 @@
 // Runtime core: guest image, dispatch, host-function thunks, CPU helpers, guest calls.
+#ifdef __APPLE__
 #include <sys/sysctl.h>
+#endif
 #include "rt.h"
 #include "host/time.h"
 #include <limits.h>
@@ -285,7 +287,11 @@ void cpu_cpuid(CPU *c) {
         static char brand[48];
         if (!brand[0]) {
             size_t size = sizeof brand - 1;
-            if (sysctlbyname("machdep.cpu.brand_string", brand, &size, NULL, 0) || !brand[0])
+            #ifdef __APPLE__
+if (sysctlbyname("machdep.cpu.brand_string", brand, &size, NULL, 0) || !brand[0])
+#else
+if (1)
+#endif
                 strcpy(brand, "Apple Silicon");
         }
         uint32_t words[4];

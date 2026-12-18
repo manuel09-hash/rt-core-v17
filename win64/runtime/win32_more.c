@@ -5,7 +5,9 @@
 #include "game.h"
 #include <ctype.h>
 #include <errno.h>
+#ifdef __APPLE__
 #include <mach/mach.h>
+#endif
 #include <pthread.h>
 #include <signal.h>
 #include <string.h>
@@ -289,6 +291,7 @@ void I_kernel32_dll_K32GetProcessMemoryInfo(CPU *c) {
         RET(0);
         return;
     }
+#ifdef __APPLE__
     task_vm_info_data_t vm_info;
     mach_msg_type_number_t vm_info_count = TASK_VM_INFO_COUNT;
     uint64_t footprint = 0;
@@ -297,6 +300,9 @@ void I_kernel32_dll_K32GetProcessMemoryInfo(CPU *c) {
         footprint = vm_info.phys_footprint;
         peak_footprint = (uint64_t)vm_info.ledger_phys_footprint_peak;
     }
+#else
+    uint64_t footprint = 0, peak_footprint = 0;
+#endif
     if (peak_footprint < footprint)
         peak_footprint = footprint;
     memset(PTR(counters), 0, size >= MEMORY_COUNTERS_EX_SIZE ? MEMORY_COUNTERS_EX_SIZE : MEMORY_COUNTERS_SIZE);

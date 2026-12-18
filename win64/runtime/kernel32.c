@@ -1751,7 +1751,7 @@ void I_kernel32_dll_RaiseException(CPU *c) {
             const char *name = PTR(rd64(info + 8));
             uint32_t tid = (uint32_t)rd64(info + 16);
             if (name && (tid == THREADNAME_CALLING_THREAD || tid == rt_thread_id()))
-                pthread_setname_np(name);
+                pthread_setname_np(pthread_self(), name);
             rt_log("[win32] thread %u named \"%s\"\n", tid == THREADNAME_CALLING_THREAD ? rt_thread_id() : tid,
                    name ? name : "");
         }
