@@ -196,7 +196,7 @@ void I_msvcr100_dll_wcstod(CPU *c) {
     char *end = NULL;
     double v = strtod(buf, &end);
     if (A1) *(uint64_t *)PTR(A1) = A0 + (uint64_t)(end - buf) * 2;
-    c->xmm[0].f64[0] = v;
+    memcpy(&c->xmm[0], &v, sizeof(double));
 }
 
 extern int rt_resolve_path(const char *win, char *out, size_t size);
