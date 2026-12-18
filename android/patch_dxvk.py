@@ -17,15 +17,11 @@ static HMODULE arkham_load_vulkan(const char* name) {
 }
 """
 
-s = s.replace('#include "vulkan_loader.h"', '#include "vulkan_loader.h"' + helper, 1)
-s = s.replace("libvulkan.so.1", "libvulkan.so")
+anchor = '#include "../util/util_win32_compat.h"'
+assert anchor in s, "missing util_win32_compat.h"
+assert "LoadLibraryA(dllName)" in s, "missing LoadLibraryA(dllName)"
 
-if "env::loadLibrary(" in s:
-    s = s.replace("env::loadLibrary(", "arkham_load_vulkan(")
-elif "loadLibrary(" in s:
-    s = s.replace("loadLibrary(", "arkham_load_vulkan(")
-else:
-    raise RuntimeError("Could not find loadLibrary call in vulkan_loader.cpp")
-
+s = s.replace(anchor, anchor + helper, 1)
+s = s.replace("LoadLibraryA(dllName)", "arkham_load_vulkan(dllName)", 1)
 open(p, "w").write(s)
 print("Patched", p)
