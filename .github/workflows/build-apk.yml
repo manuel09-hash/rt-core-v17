@@ -27,6 +27,7 @@ jobs:
           echo "Downloading artifacts from run $RUN_ID"
           mkdir -p prebuilt
           gh run download "$RUN_ID" -n arkham-knight-android-arm64 -D prebuilt
+          find prebuilt -name "*.so" -exec mv -n {} prebuilt/ \;
           ls -lh prebuilt/
 
       - name: Get SDL3 Android Project & Build libmain.so
