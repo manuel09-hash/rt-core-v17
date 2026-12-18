@@ -73,8 +73,7 @@ static uint16_t wlo(uint16_t ch) {
 void I_msvcr100_dll__wtoi64(CPU *c) {
     const uint16_t *s = (const uint16_t *)PTR(A0);
     if (!s) { RET(0); return; }
-    while (*s == ' ' || *s == '\t' || *s == '\r' || *s == '
-') s++;
+    while (*s == 32 || *s == 9 || *s == 13 || *s == 10) s++;
     int neg = 0;
     if (*s == '-') { neg = 1; s++; }
     else if (*s == '+') s++;
