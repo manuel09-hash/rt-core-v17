@@ -15,20 +15,32 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y meson ninja-build glslang-tools cmake pkg-config
 
-      - name: Clone DXVK & SDL3 headers
+      - name: Clone DXVK, SDL3 & libadrenotools
         run: |
           git clone --depth 1 https://github.com/doitsujin/dxvk.git dxvk
           cd dxvk
           git submodule update --init --recursive --depth 1
           cd ..
           git clone --depth 1 --branch release-3.2.8 https://github.com/libsdl-org/SDL.git sdl3
+          git clone --depth 1 --recursive https://github.com/bylaws/libadrenotools.git libadrenotools
 
-      - name: Patch DXVK for Android ARM64
+      - name: Build libadrenotools & libarkham_vk.so
+        run: |
+          NDK="$ANDROID_NDK_LATEST_HOME"
+          TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          cmake -S libadrenotools -B adrenotools_build -G Ninja -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-29 -DBUILD_SHARED_LIBS=ON -DCMAKE_BUILD_TYPE=Release
+          ninja -C adrenotools_build
+          mkdir -p out/lib
+          find adrenotools_build -name "*.so" -exec cp -vt out/lib/ {} +
+          "$TOOLCHAIN/aarch64-linux-android29-clang++" -O2 -fPIC -shared android/arkham_vk.cpp -Ilibadrenotools/include -Lout/lib -ladrenotools -llog -ldl -static-libstdc++ -o out/lib/libarkham_vk.so
+          ls -lh out/lib/
+
+      - name: Patch DXVK for Android ARM64 & Turnip Loader
         run: |
           cd dxvk
-          sed -i 's/libvulkan\.so\.1/libvulkan.so/g' src/vulkan/vulkan_loader.cpp
-          sed -i 's/libSDL3\.so\.0/libSDL3.so/g' src/wsi/sdl3/wsi_platform_sdl3.cpp
-          grep -rl VK_KHR_LOAD_STORE_OP_NONE_EXTENSION_NAME src | xargs -r sed -i s/VK_KHR_LOAD_STORE_OP_NONE_EXTENSION_NAME/VK_EXT_LOAD_STORE_OP_NONE_EXTENSION_NAME/g
+          sed -i 's/libSDL3.so.0/libSDL3.so/g' src/wsi/sdl3/wsi_platform_sdl3.cpp
+          python3 ../android/patch_dxvk.py
+          grep -n "arkham_dlopen_vk" src/vulkan/vulkan_loader.cpp
 
       - name: Create pkg-config & Meson cross-file for Android ARM64
         run: |
@@ -40,9 +52,9 @@ jobs:
           prefix=/usr
           includedir=$SDL3_INC
           Name: sdl3
-          Description: Simple DirectMedia Layer 3 (headers for dlopen)
+          Description: Simple DirectMedia Layer 3
           Version: 3.2.8
-          Cflags: -I\${includedir}
+          Cflags: -I$SDL3_INC
           PC
 
           cat << CROSS > android-arm64.txt
@@ -69,26 +81,15 @@ jobs:
           endian = 'little'
           CROSS
 
-      - name: Configure & Build DXVK-Native (D3D11 + DXGI + SDL3)
+      - name: Configure & Build DXVK-Native
         run: |
-          meson setup dxvk_build dxvk \
-            --cross-file android-arm64.txt \
-            --buildtype release \
-            -Denable_d3d8=false \
-            -Denable_d3d9=false \
-            -Denable_d3d10=false \
-            -Denable_d3d11=true \
-            -Denable_dxgi=true \
-            -Dnative_sdl3=enabled \
-            -Dnative_sdl2=disabled \
-            -Dnative_glfw=disabled \
-            -Dbuild_id=false
+          meson setup dxvk_build dxvk --cross-file android-arm64.txt --buildtype release -Denable_d3d8=false -Denable_d3d9=false -Denable_d3d10=false -Denable_d3d11=true -Denable_dxgi=true -Dnative_sdl3=enabled -Dnative_sdl2=disabled -Dnative_glfw=disabled -Dbuild_id=false
           ninja -C dxvk_build -j$(nproc)
 
-      - name: Generate d3d11_thunks.h & Package Artifacts
+      - name: Package Artifacts
         run: |
           mkdir -p out/lib out/include
-          find dxvk_build -name "libdxvk_*.so" -exec cp -v {} out/lib/ \;
+          find dxvk_build -name "libdxvk_*.so" -exec cp -vt out/lib/ {} +
           cp -r dxvk/include/native out/include/
           python3 win64/tools/gen_d3d11.py dxvk/include/native/directx out/include/d3d11_thunks.h
           ls -lh out/lib/ out/include/d3d11_thunks.h
