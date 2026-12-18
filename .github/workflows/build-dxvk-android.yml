@@ -17,7 +17,7 @@ jobs:
 
       - name: Clone DXVK & SDL3 headers
         run: |
-          git clone --depth 1 --branch v2.6.1 https://github.com/doitsujin/dxvk.git dxvk
+          git clone --depth 1 https://github.com/doitsujin/dxvk.git dxvk
           cd dxvk
           git submodule update --init --depth 1 include/vulkan include/spirv
           cd ..
