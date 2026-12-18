@@ -455,9 +455,13 @@ void rt_load_image(const char *path) {
     }
     fclose(file);
     // imports: every IAT slot points at the native implementation (or its "unimplemented" stub)
+    extern uint64_t msvcr100_data_import(const char *name);
+    extern gfn msvcr100_resolve(const char *name);
     for (int i = 0; i < ngimports; i++) {
         uint64_t data = rt_data_import(gimports[i].name);
-        wr64(gimports[i].slot, data ? data : rt_host_fn(gimports[i].fn, gimports[i].name));
+        if (!data) data = msvcr100_data_import(gimports[i].name);
+        gfn resolved = data ? NULL : msvcr100_resolve(gimports[i].name);
+        wr64(gimports[i].slot, data ? data : rt_host_fn(resolved ? resolved : gimports[i].fn, gimports[i].name));
     }
 }
 
