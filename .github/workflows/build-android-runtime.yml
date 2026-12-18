@@ -10,27 +10,42 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Get SDL3 Headers
-        run: git clone --depth 1 https://github.com/libsdl-org/SDL.git /tmp/SDL && git clone --depth 1 https://github.com/KhronosGroup/Vulkan-Headers.git /tmp/Vulkan-Headers
+      - name: Get SDL3 & Vulkan Headers
+        run: |
+          git clone --depth 1 https://github.com/libsdl-org/SDL.git /tmp/SDL
+          git clone --depth 1 https://github.com/KhronosGroup/Vulkan-Headers.git /tmp/Vulkan-Headers
 
-      - name: Test-Compile Win64 Runtime with Android NDK (ARM64)
+      - name: Build SDL3 for Android ARM64
         run: |
           NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
-          CC=$(ls "$NDK"/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android*-clang | sort -V | tail -n 1)
-          echo "Using NDK compiler: $CC"
-          PASS=0; FAIL=0
+          cmake -S /tmp/SDL -B /tmp/SDL/build-android \
+            -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=android-29 \
+            -DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF
+          cmake --build /tmp/SDL/build-android -j$(nproc)
+
+      - name: Compile & Test-Link Android ARM64 Runtime
+        run: |
+          NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          CC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang"
           mkdir -p build_obj
-          for f in win64/runtime/*.c host/sdl3/*.c; do
+          PASS=0; FAIL=0
+          for f in win64/runtime/*.c host/sdl3/*.c game.c; do
             name=$(basename "$f")
-            if "$CC" -O2 -c -DHOST_SDL3 -D__ANDROID__ \
+            # Avoid overwriting same basenames (display.c, mouse.c, window.c)
+            out="build_obj/$(echo "$f" | tr '/' '_').o"
+            if "$CC" -O2 -fPIC -c -DHOST_SDL3 -D__ANDROID__ \
               -Iwin64/runtime -I. -I/tmp/Vulkan-Headers/include -I/tmp/SDL/include \
-              "$f" -o "build_obj/${name}.o" 2> "build_obj/${name}.err"; then
-              echo "PASS: $name"
+              "$f" -o "$out" 2> "${out}.err"; then
               PASS=$((PASS+1))
             else
-              ERR=$(grep "error:" "build_obj/${name}.err" | head -n 1)
-              echo "FAIL: $name  -->  $ERR"
+              echo "FAIL: $f --> $(grep 'error:' "${out}.err" | head -n 1)"
               FAIL=$((FAIL+1))
             fi
           done
-          echo "=== ANDROID NDK SUMMARY: $PASS PASS / $FAIL FAIL ==="
+          echo "=== ANDROID NDK COMPILE SUMMARY: $PASS PASS / $FAIL FAIL ==="
+          echo "=== LINKING libarkham_runtime.so ==="
+          "$CC" -shared -Wl,--no-undefined build_obj/*.o \
+            -L/tmp/SDL/build-android -lSDL3 -llog -landroid -lm -ldl -lz \
+            -o libarkham_runtime.so 2>&1 | head -n 60 || true
