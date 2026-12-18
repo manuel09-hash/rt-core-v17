@@ -1698,7 +1698,7 @@ void I_msvcr100_dll__vsnprintf_s(CPU *c) {
 }
 void I_msvcr100_dll__vsnwprintf_s(CPU *c) {
     size_t length;
-    void *text = ucrt_format(1, 0, PTR(A3), AN(4), &length);
+    void *text = ucrt_format(1, OPT_LEGACY_WIDE, PTR(A3), AN(4), &length);
     RET((uint64_t)put_snprintf_s(1, A0, A1, A2, text, length));
     free(text);
 }
