@@ -199,7 +199,7 @@ void I_msvcr100_dll_wcstod(CPU *c) {
     memcpy(&c->xmm[0], &v, sizeof(double));
 }
 
-extern int rt_resolve_path(const char *win, char *out, size_t size);
+extern char *rt_host_path(const char *win);
 void I_msvcr100_dll__wstat64i32(CPU *c) {
     const uint16_t *ws = (const uint16_t *)PTR(A0);
     uint8_t *st_out = (uint8_t *)PTR(A1);
@@ -208,7 +208,7 @@ void I_msvcr100_dll__wstat64i32(CPU *c) {
     size_t i = 0;
     while (ws[i] && i < sizeof(wpath) - 1) { wpath[i] = (char)(ws[i] & 0x7F); i++; }
     wpath[i] = 0;
-    if (!rt_resolve_path(wpath, hpath, sizeof(hpath))) { RET((uint64_t)-1); return; }
+    char *hp = rt_host_path(wpath); if (!hp) { RET((uint64_t)-1); return; } snprintf(hpath, sizeof(hpath), "%s", hp); free(hp);
     struct stat st;
     if (stat(hpath, &st) != 0) { RET((uint64_t)-1); return; }
     memset(st_out, 0, 48);
