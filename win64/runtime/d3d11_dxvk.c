@@ -364,6 +364,10 @@ void I_d3d11_dll_D3D11CreateDevice(CPU *c) {
     HRESULT result = host_create_device(ARGUMENT(IDXGIAdapter *, 0), ARGUMENT(D3D_DRIVER_TYPE, 1), ARGUMENT(HMODULE, 2),
                                         ARGUMENT(UINT, 3), ARGUMENT(const D3D_FEATURE_LEVEL *, 4), ARGUMENT(UINT, 5),
                                         ARGUMENT(UINT, 6), device, ARGUMENT(D3D_FEATURE_LEVEL *, 8), context);
+    rt_log("[d3d11] D3D11CreateDevice(adapter=%p, type=%u, flags=0x%x, nlevels=%u, sdk=%u) -> hr=0x%08x dev=%p ctx=%p",
+           (void *)ARGUMENT(IDXGIAdapter *, 0), (unsigned)ARGUMENT(D3D_DRIVER_TYPE, 1),
+           (unsigned)ARGUMENT(UINT, 3), (unsigned)ARGUMENT(UINT, 5), (unsigned)ARGUMENT(UINT, 6),
+           (unsigned)result, device ? (void *)*device : NULL, context ? (void *)*context : NULL);
     if (SUCCEEDED(result)) {
         bridge_adopt((void **)device, 1, &I_ID3D11Device);
         bridge_adopt((void **)context, 1, &I_ID3D11DeviceContext);
@@ -393,6 +397,10 @@ void I_d3d11_dll_D3D11CreateDeviceAndSwapChain(CPU *c) {
         ARGUMENT(IDXGIAdapter *, 0), ARGUMENT(D3D_DRIVER_TYPE, 1), ARGUMENT(HMODULE, 2), ARGUMENT(UINT, 3),
         ARGUMENT(const D3D_FEATURE_LEVEL *, 4), ARGUMENT(UINT, 5), ARGUMENT(UINT, 6),
         in_desc ? &desc : NULL, swap_chain, device, ARGUMENT(D3D_FEATURE_LEVEL *, 10), context);
+    rt_log("[d3d11] D3D11CreateDeviceAndSwapChain(adapter=%p, type=%u, flags=0x%x) -> hr=0x%08x sc=%p dev=%p ctx=%p",
+           (void *)ARGUMENT(IDXGIAdapter *, 0), (unsigned)ARGUMENT(D3D_DRIVER_TYPE, 1),
+           (unsigned)ARGUMENT(UINT, 3), (unsigned)result,
+           swap_chain ? (void *)*swap_chain : NULL, device ? (void *)*device : NULL, context ? (void *)*context : NULL);
     if (SUCCEEDED(result)) {
         bridge_adopt((void **)swap_chain, 1, &I_IDXGISwapChain);
         bridge_adopt((void **)device, 1, &I_ID3D11Device);

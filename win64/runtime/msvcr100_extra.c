@@ -228,3 +228,31 @@ void I_msvcr100_dll_strstr(CPU *c) {
     const char *s2 = (const char *)PTR(A1);
     RET(s1 && s2 ? (uint64_t)(uintptr_t)strstr(s1, s2) : 0);
 }
+
+void I_msvcr100_dll_strchr(CPU *c) {
+    const char *s = (const char *)PTR(A0);
+    int ch = (int)(int32_t)A1;
+    RET(s ? (uint64_t)(uintptr_t)strchr(s, ch) : 0);
+}
+
+void I_msvcr100_dll_wcstoul(CPU *c) {
+    const uint16_t *ws = (const uint16_t *)PTR(A0);
+    uint64_t *endp = (uint64_t *)PTR(A1);
+    int base = (int)(int32_t)A2;
+    if (!ws) { if (endp) *endp = 0; RET(0); return; }
+    char buf[128]; size_t i = 0;
+    while (ws[i] && i < sizeof(buf) - 1) { buf[i] = (char)(ws[i] & 0x7F); i++; }
+    buf[i] = 0;
+    char *ep = NULL;
+    unsigned long v = strtoul(buf, &ep, base);
+    if (endp) *endp = (uint64_t)(uintptr_t)(ws + (ep ? (size_t)(ep - buf) : 0));
+    RET((uint64_t)(uint32_t)v);
+}
+
+void I_imm32_dll_ImmAssociateContextEx(CPU *c) { RET(1); }
+void I_wtsapi32_dll_WTSRegisterSessionNotification(CPU *c) { RET(1); }
+void I_user32_dll_GetCursorInfo(CPU *c) {
+    uint8_t *pci = (uint8_t *)PTR(A0);
+    if (pci) { memset(pci + 4, 0, 20); *(uint32_t *)(pci + 4) = 1; }
+    RET(1);
+}
