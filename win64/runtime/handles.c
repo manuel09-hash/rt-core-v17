@@ -1,3 +1,4 @@
+#include <unistd.h>
 // Kernel objects behind Windows HANDLEs: events, mutexes, semaphores, threads (files use the same table).
 // One mutex (handles_mutex) guards object state. A waiting thread sleeps on its own condition variable and is
 // registered on each object it waits for; a state change wakes only that object's waiters (a semaphore

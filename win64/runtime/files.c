@@ -23,7 +23,24 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+#ifndef __APPLE__
+#define COPYFILE_ALL 0
+#define COPYFILE_DATA 0
+#define COPYFILE_STAT 0
+static int copyfile(const char *src, const char *dst, void *st, uint32_t fl) {
+    (void)st; (void)fl;
+    int in = open(src, O_RDONLY); if (in < 0) return -1;
+    int out = open(dst, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (out < 0) { close(in); return -1; }
+    char buf[16384]; ssize_t n;
+    while ((n = read(in, buf, sizeof buf)) > 0) {
+        if (write(out, buf, n) != n) { close(in); close(out); return -1; }
+    }
+    close(in); close(out); return n < 0 ? -1 : 0;
+}
+#else
 #include <copyfile.h>
+#endif
 
 #define INVALID_HANDLE 0xFFFFFFFFFFFFFFFFull
 #define GENERIC_READ 0x80000000u

@@ -594,13 +594,24 @@ void I_kernel32_dll_GetSystemInfo(CPU *c) {
 }
 
 // ---------------- CPU topology (host cores; logical CPUs = cores, no SMT) ----------------
+#include <unistd.h>
+#ifdef __APPLE__
 #include <sys/sysctl.h>
+#endif
 static uint32_t sysctl_u32(const char *name, uint32_t fallback) {
     uint64_t value = 0;
     size_t size = sizeof value;
+#ifndef __APPLE__
+    if (strcmp(name, "hw.logicalcpu") == 0 || strcmp(name, "hw.physicalcpu") == 0) {
+        long n = sysconf(_SC_NPROCESSORS_ONLN);
+        return n > 0 ? (uint32_t)n : fallback;
+    }
+    return fallback;
+#else
     if (sysctlbyname(name, &value, &size, NULL, 0) || !size)
         return fallback;
     return size == 4 ? (uint32_t)*(uint32_t *)&value : (uint32_t)value;
+#endif
 }
 uint32_t rt_ncpu(void) {
     static uint32_t cpu_count;

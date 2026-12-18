@@ -218,7 +218,7 @@ void I_wsock32_dll__23(CPU *c) {
         return;
     }
     int one = 1;
-    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
+    (void)one; // android: no SO_NOSIGPIPE
     NET_LOG("[net] socket(af %d, type %d, proto %d) -> %d\n", (int)A0, (int)A1, (int)A2, fd);
     RET((uint64_t)fd);
 }
@@ -582,7 +582,7 @@ void I_wsock32_dll__1(CPU *c) {
         return;
     }
     int one = 1;
-    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
+    (void)one; // android: no SO_NOSIGPIPE
     addr_out(&peer, A1, A2);
     RET((uint64_t)fd);
 }

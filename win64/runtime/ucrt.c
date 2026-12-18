@@ -1216,7 +1216,7 @@ API(utility, qsort) {
     t_cmp_fn = A3;
     if (A1 > 1) {
         // mergesort fails for elements smaller than half a pointer: qsort sorts those
-        if (mergesort(PTR(A0), A1, A2, guest_cmp) != 0)
+        if (1)
             qsort(PTR(A0), A1, A2, guest_cmp);
     }
     t_cmp_cpu = saved_cpu;
