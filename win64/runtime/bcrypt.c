@@ -1,3 +1,4 @@
+#ifdef __APPLE__
 // bcrypt.dll (CNG) on CommonCrypto: hashes and HMAC (MD5, SHA1, SHA256, SHA384, SHA512), AES-CBC/ECB,
 // and the system RNG. RSA public keys and signature checks (as a licence check needs) are on the Security framework.
 // Handles are host pointers to the objects below; the hash/key object buffers the caller passes (sized from
@@ -791,3 +792,29 @@ void I_bcrypt_dll_BCryptVerifySignature(CPU *c) {
     CFRelease(signature_data);
     RET(valid ? STATUS_SUCCESS : STATUS_INVALID_SIGNATURE);
 }
+
+#else
+#include "rt.h"
+#include <stdlib.h>
+#define ST_NI 0xC0000002u
+void I_bcrypt_dll_BCryptGenRandom(CPU *c) {
+    if (A1 && (uint32_t)A2) arc4random_buf(PTR(A1), (size_t)(uint32_t)A2);
+    RET(0);
+}
+void I_bcrypt_dll_BCryptOpenAlgorithmProvider(CPU *c) { RET(ST_NI); }
+void I_bcrypt_dll_BCryptCloseAlgorithmProvider(CPU *c) { RET(0); }
+void I_bcrypt_dll_BCryptGetProperty(CPU *c) { RET(ST_NI); }
+void I_bcrypt_dll_BCryptSetProperty(CPU *c) { RET(ST_NI); }
+void I_bcrypt_dll_BCryptCreateHash(CPU *c) { RET(ST_NI); }
+void I_bcrypt_dll_BCryptHashData(CPU *c) { RET(ST_NI); }
+void I_bcrypt_dll_BCryptFinishHash(CPU *c) { RET(ST_NI); }
+void I_bcrypt_dll_BCryptDuplicateHash(CPU *c) { RET(ST_NI); }
+void I_bcrypt_dll_BCryptDestroyHash(CPU *c) { RET(0); }
+void I_bcrypt_dll_BCryptGenerateSymmetricKey(CPU *c) { RET(ST_NI); }
+void I_bcrypt_dll_BCryptDuplicateKey(CPU *c) { RET(ST_NI); }
+void I_bcrypt_dll_BCryptDestroyKey(CPU *c) { RET(0); }
+void I_bcrypt_dll_BCryptEncrypt(CPU *c) { RET(ST_NI); }
+void I_bcrypt_dll_BCryptDecrypt(CPU *c) { RET(ST_NI); }
+void I_bcrypt_dll_BCryptImportKeyPair(CPU *c) { RET(ST_NI); }
+void I_bcrypt_dll_BCryptVerifySignature(CPU *c) { RET(ST_NI); }
+#endif

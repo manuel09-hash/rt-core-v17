@@ -875,6 +875,9 @@ void rt_reexec_fixed_layout(char **argv) {
     return;
 #endif
     // RT_FIXED_LAYOUT is set by the runtime itself, not by a user: how many times this process re-executed itself
+#ifndef __APPLE__
+    (void)argv; return;
+#endif
     const char *setting = getenv("RT_FIXED_LAYOUT");
     int tries = setting ? atoi(setting) : 0;
     if (tries && (guest_reserved || tries >= 4))
