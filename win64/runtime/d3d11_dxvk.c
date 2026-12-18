@@ -256,6 +256,10 @@ static void copy_description(void *guest, const void *host, size_t host_size, si
         for (size_t k = 0; k < characters; k++)
             guest_name[k] = (uint16_t)host_name[k];
     }
+    if (sizeof(WCHAR) == 2) {
+        memcpy(guest, host, host_size);
+        return;
+    }
     size_t host_name_size = characters * sizeof(wchar_t);
     memcpy(guest_name + characters, (const char *)host + host_name_size, host_size - host_name_size);
 }
@@ -266,8 +270,10 @@ static void copy_description(void *guest, const void *host, size_t host_size, si
         memset(&description, 0, sizeof description);                                                                   \
         void *guest = ARGUMENT(void *, 1);                                                                             \
         HRESULT result = ((HRESULT (*)(void *, type *))target)(ARGUMENT(void *, 0), guest ? &description : NULL);      \
-        if (SUCCEEDED(result) && guest)                                                                                \
+    if (SUCCEEDED(result) && guest) { \
+        rt_log("[dxgi] " #shim " hr=0x%x sizeof(WCHAR)=%zu sizeof(desc)=%zu\n", (unsigned)result, sizeof(WCHAR), sizeof(description)); \
             copy_description(guest, &description, sizeof description, characters, kind);                               \
+    } \
         RETURN(result);                                                                                                \
     }
 

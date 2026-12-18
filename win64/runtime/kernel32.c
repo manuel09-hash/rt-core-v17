@@ -1653,6 +1653,7 @@ void I_kernel32_dll_GetProcAddress(CPU *c) {
             else if (!strcmp(proc, "D3D11CreateDeviceAndSwapChain")) direct = I_d3d11_dll_D3D11CreateDeviceAndSwapChain;
         }
         if (direct) {
+            rt_log("[win32] GetProcAddress(%s, %s) -> direct\n", dll_name, proc);
             RET(rt_host_fn(direct, strdup(proc)));
             return;
         }
