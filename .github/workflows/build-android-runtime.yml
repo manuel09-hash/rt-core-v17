@@ -1,0 +1,36 @@
+name: Build Android ARM64 Runtime
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Get SDL3 Headers
+        run: git clone --depth 1 https://github.com/libsdl-org/SDL.git /tmp/SDL
+
+      - name: Test-Compile Win64 Runtime with Android NDK (ARM64)
+        run: |
+          NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          CC=$(ls "$NDK"/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android*-clang | sort -V | tail -n 1)
+          echo "Using NDK compiler: $CC"
+          PASS=0; FAIL=0
+          mkdir -p build_obj
+          for f in win64/runtime/*.c; do
+            name=$(basename "$f")
+            if "$CC" -O2 -c -DHOST_SDL3 -D__ANDROID__ \
+              -Iwin64/runtime -I. -I/tmp/SDL/include \
+              "$f" -o "build_obj/${name}.o" 2> "build_obj/${name}.err"; then
+              echo "PASS: $name"
+              PASS=$((PASS+1))
+            else
+              ERR=$(grep "error:" "build_obj/${name}.err" | head -n 1)
+              echo "FAIL: $name  -->  $ERR"
+              FAIL=$((FAIL+1))
+            fi
+          done
+          echo "=== ANDROID NDK SUMMARY: $PASS PASS / $FAIL FAIL ==="
