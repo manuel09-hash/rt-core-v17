@@ -140,7 +140,7 @@ API(runtime, _c_exit) {
 }
 API(runtime, exit) {
     run_exit_fns(c);
-    rt_log("[ucrt] exit(%d)\n", (int)A0);
+    rt_log("[ucrt] exit(%d) from 0x%llx\n", (int)A0, (unsigned long long)rd64(c->rsp));
     fflush(NULL);
     exit((int)A0);
 }

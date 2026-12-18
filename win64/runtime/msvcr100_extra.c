@@ -139,3 +139,21 @@ void I_msvcr100_dll__purecall(CPU *c) {
     rt_log("[msvcr100] _purecall!");
     RET(0);
 }
+
+// ---- double math ----
+void I_msvcr100_dll_log(CPU *c)   { RETD(log(AD(0))); }
+void I_msvcr100_dll_log10(CPU *c) { RETD(log10(AD(0))); }
+void I_msvcr100_dll_exp(CPU *c)   { RETD(exp(AD(0))); }
+void I_msvcr100_dll_pow(CPU *c)   { RETD(pow(AD(0), AD(1))); }
+void I_msvcr100_dll_sin(CPU *c)   { RETD(sin(AD(0))); }
+void I_msvcr100_dll_cos(CPU *c)   { RETD(cos(AD(0))); }
+void I_msvcr100_dll_tan(CPU *c)   { RETD(tan(AD(0))); }
+void I_msvcr100_dll_asin(CPU *c)  { RETD(asin(AD(0))); }
+void I_msvcr100_dll_acos(CPU *c)  { RETD(acos(AD(0))); }
+void I_msvcr100_dll_atan(CPU *c)  { RETD(atan(AD(0))); }
+void I_msvcr100_dll_atan2(CPU *c) { RETD(atan2(AD(0), AD(1))); }
+void I_msvcr100_dll_sqrt(CPU *c)  { RETD(sqrt(AD(0))); }
+void I_msvcr100_dll_floor(CPU *c) { RETD(floor(AD(0))); }
+void I_msvcr100_dll_ceil(CPU *c)  { RETD(ceil(AD(0))); }
+void I_msvcr100_dll_fmod(CPU *c)  { RETD(fmod(AD(0), AD(1))); }
+void I_msvcr100_dll_fabs(CPU *c)  { RETD(fabs(AD(0))); }

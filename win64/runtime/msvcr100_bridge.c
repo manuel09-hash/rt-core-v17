@@ -68,8 +68,12 @@ void I_msvcr100_dll__wtoi(CPU *c) { I_api_ms_win_crt_convert_l1_1_0_dll__wtoi(c)
 extern void I_msvcr100_dll__wtoi64(CPU *c);
 extern void I_api_ms_win_crt_runtime_l1_1_0_dll_abort(CPU *c);
 void I_msvcr100_dll_abort(CPU *c) { I_api_ms_win_crt_runtime_l1_1_0_dll_abort(c); }
+extern void I_msvcr100_dll_acos(CPU *c);
 extern void I_msvcr100_dll_acosf(CPU *c);
+extern void I_msvcr100_dll_asin(CPU *c);
 extern void I_msvcr100_dll_asinf(CPU *c);
+extern void I_msvcr100_dll_atan(CPU *c);
+extern void I_msvcr100_dll_atan2(CPU *c);
 extern void I_msvcr100_dll_atan2f(CPU *c);
 extern void I_msvcr100_dll_atanf(CPU *c);
 extern void I_api_ms_win_crt_convert_l1_1_0_dll_atof(CPU *c);
@@ -78,10 +82,13 @@ extern void I_api_ms_win_crt_convert_l1_1_0_dll_atoi(CPU *c);
 void I_msvcr100_dll_atoi(CPU *c) { I_api_ms_win_crt_convert_l1_1_0_dll_atoi(c); }
 extern void I_api_ms_win_crt_heap_l1_1_0_dll_calloc(CPU *c);
 void I_msvcr100_dll_calloc(CPU *c) { I_api_ms_win_crt_heap_l1_1_0_dll_calloc(c); }
+extern void I_msvcr100_dll_ceil(CPU *c);
 extern void I_msvcr100_dll_ceilf(CPU *c);
+extern void I_msvcr100_dll_cos(CPU *c);
 extern void I_msvcr100_dll_cosf(CPU *c);
 extern void I_api_ms_win_crt_runtime_l1_1_0_dll_exit(CPU *c);
 void I_msvcr100_dll_exit(CPU *c) { I_api_ms_win_crt_runtime_l1_1_0_dll_exit(c); }
+extern void I_msvcr100_dll_exp(CPU *c);
 extern void I_msvcr100_dll_expf(CPU *c);
 extern void I_api_ms_win_crt_stdio_l1_1_0_dll_fclose(CPU *c);
 void I_msvcr100_dll_fclose(CPU *c) { I_api_ms_win_crt_stdio_l1_1_0_dll_fclose(c); }
@@ -89,7 +96,9 @@ extern void I_api_ms_win_crt_stdio_l1_1_0_dll_fflush(CPU *c);
 void I_msvcr100_dll_fflush(CPU *c) { I_api_ms_win_crt_stdio_l1_1_0_dll_fflush(c); }
 extern void I_api_ms_win_crt_stdio_l1_1_0_dll_fgets(CPU *c);
 void I_msvcr100_dll_fgets(CPU *c) { I_api_ms_win_crt_stdio_l1_1_0_dll_fgets(c); }
+extern void I_msvcr100_dll_floor(CPU *c);
 extern void I_msvcr100_dll_floorf(CPU *c);
+extern void I_msvcr100_dll_fmod(CPU *c);
 extern void I_msvcr100_dll_fmodf(CPU *c);
 extern void I_api_ms_win_crt_stdio_l1_1_0_dll_fopen_s(CPU *c);
 void I_msvcr100_dll_fopen_s(CPU *c) { I_api_ms_win_crt_stdio_l1_1_0_dll_fopen_s(c); }
@@ -113,6 +122,8 @@ extern void I_api_ms_win_crt_math_l1_1_0_dll_ldexp(CPU *c);
 void I_msvcr100_dll_ldexp(CPU *c) { I_api_ms_win_crt_math_l1_1_0_dll_ldexp(c); }
 extern void I_api_ms_win_crt_locale_l1_1_0_dll_localeconv(CPU *c);
 void I_msvcr100_dll_localeconv(CPU *c) { I_api_ms_win_crt_locale_l1_1_0_dll_localeconv(c); }
+extern void I_msvcr100_dll_log(CPU *c);
+extern void I_msvcr100_dll_log10(CPU *c);
 extern void I_msvcr100_dll_log10f(CPU *c);
 extern void I_msvcr100_dll_logf(CPU *c);
 extern void I_api_ms_win_crt_heap_l1_1_0_dll_malloc(CPU *c);
@@ -123,6 +134,7 @@ extern void I_msvcr100_dll_memmove(CPU *c);
 extern void I_msvcr100_dll_memset(CPU *c);
 extern void I_api_ms_win_crt_math_l1_1_0_dll_modf(CPU *c);
 void I_msvcr100_dll_modf(CPU *c) { I_api_ms_win_crt_math_l1_1_0_dll_modf(c); }
+extern void I_msvcr100_dll_pow(CPU *c);
 extern void I_msvcr100_dll_powf(CPU *c);
 extern void I_api_ms_win_crt_utility_l1_1_0_dll_qsort(CPU *c);
 void I_msvcr100_dll_qsort(CPU *c) { I_api_ms_win_crt_utility_l1_1_0_dll_qsort(c); }
@@ -132,7 +144,9 @@ extern void I_api_ms_win_crt_heap_l1_1_0_dll_realloc(CPU *c);
 void I_msvcr100_dll_realloc(CPU *c) { I_api_ms_win_crt_heap_l1_1_0_dll_realloc(c); }
 extern void I_api_ms_win_crt_stdio_l1_1_0_dll_rewind(CPU *c);
 void I_msvcr100_dll_rewind(CPU *c) { I_api_ms_win_crt_stdio_l1_1_0_dll_rewind(c); }
+extern void I_msvcr100_dll_sin(CPU *c);
 extern void I_msvcr100_dll_sinf(CPU *c);
+extern void I_msvcr100_dll_sqrt(CPU *c);
 extern void I_msvcr100_dll_sqrtf(CPU *c);
 extern void I_api_ms_win_crt_utility_l1_1_0_dll_srand(CPU *c);
 void I_msvcr100_dll_srand(CPU *c) { I_api_ms_win_crt_utility_l1_1_0_dll_srand(c); }
@@ -164,6 +178,7 @@ extern void I_api_ms_win_crt_convert_l1_1_0_dll_strtol(CPU *c);
 void I_msvcr100_dll_strtol(CPU *c) { I_api_ms_win_crt_convert_l1_1_0_dll_strtol(c); }
 extern void I_api_ms_win_crt_convert_l1_1_0_dll_strtoul(CPU *c);
 void I_msvcr100_dll_strtoul(CPU *c) { I_api_ms_win_crt_convert_l1_1_0_dll_strtoul(c); }
+extern void I_msvcr100_dll_tan(CPU *c);
 extern void I_msvcr100_dll_tanf(CPU *c);
 extern void I_msvcr100_dll_tanhf(CPU *c);
 extern void I_api_ms_win_crt_string_l1_1_0_dll_tolower(CPU *c);
@@ -232,21 +247,30 @@ static const MsvcrEntry g_msvcr_table[] = {
     {"_wtoi", I_msvcr100_dll__wtoi},
     {"_wtoi64", I_msvcr100_dll__wtoi64},
     {"abort", I_msvcr100_dll_abort},
+    {"acos", I_msvcr100_dll_acos},
     {"acosf", I_msvcr100_dll_acosf},
+    {"asin", I_msvcr100_dll_asin},
     {"asinf", I_msvcr100_dll_asinf},
+    {"atan", I_msvcr100_dll_atan},
+    {"atan2", I_msvcr100_dll_atan2},
     {"atan2f", I_msvcr100_dll_atan2f},
     {"atanf", I_msvcr100_dll_atanf},
     {"atof", I_msvcr100_dll_atof},
     {"atoi", I_msvcr100_dll_atoi},
     {"calloc", I_msvcr100_dll_calloc},
+    {"ceil", I_msvcr100_dll_ceil},
     {"ceilf", I_msvcr100_dll_ceilf},
+    {"cos", I_msvcr100_dll_cos},
     {"cosf", I_msvcr100_dll_cosf},
     {"exit", I_msvcr100_dll_exit},
+    {"exp", I_msvcr100_dll_exp},
     {"expf", I_msvcr100_dll_expf},
     {"fclose", I_msvcr100_dll_fclose},
     {"fflush", I_msvcr100_dll_fflush},
     {"fgets", I_msvcr100_dll_fgets},
+    {"floor", I_msvcr100_dll_floor},
     {"floorf", I_msvcr100_dll_floorf},
+    {"fmod", I_msvcr100_dll_fmod},
     {"fmodf", I_msvcr100_dll_fmodf},
     {"fopen_s", I_msvcr100_dll_fopen_s},
     {"fputs", I_msvcr100_dll_fputs},
@@ -259,6 +283,8 @@ static const MsvcrEntry g_msvcr_table[] = {
     {"getenv", I_msvcr100_dll_getenv},
     {"ldexp", I_msvcr100_dll_ldexp},
     {"localeconv", I_msvcr100_dll_localeconv},
+    {"log", I_msvcr100_dll_log},
+    {"log10", I_msvcr100_dll_log10},
     {"log10f", I_msvcr100_dll_log10f},
     {"logf", I_msvcr100_dll_logf},
     {"malloc", I_msvcr100_dll_malloc},
@@ -267,12 +293,15 @@ static const MsvcrEntry g_msvcr_table[] = {
     {"memmove", I_msvcr100_dll_memmove},
     {"memset", I_msvcr100_dll_memset},
     {"modf", I_msvcr100_dll_modf},
+    {"pow", I_msvcr100_dll_pow},
     {"powf", I_msvcr100_dll_powf},
     {"qsort", I_msvcr100_dll_qsort},
     {"rand", I_msvcr100_dll_rand},
     {"realloc", I_msvcr100_dll_realloc},
     {"rewind", I_msvcr100_dll_rewind},
+    {"sin", I_msvcr100_dll_sin},
     {"sinf", I_msvcr100_dll_sinf},
+    {"sqrt", I_msvcr100_dll_sqrt},
     {"sqrtf", I_msvcr100_dll_sqrtf},
     {"srand", I_msvcr100_dll_srand},
     {"strcat_s", I_msvcr100_dll_strcat_s},
@@ -289,6 +318,7 @@ static const MsvcrEntry g_msvcr_table[] = {
     {"strtok_s", I_msvcr100_dll_strtok_s},
     {"strtol", I_msvcr100_dll_strtol},
     {"strtoul", I_msvcr100_dll_strtoul},
+    {"tan", I_msvcr100_dll_tan},
     {"tanf", I_msvcr100_dll_tanf},
     {"tanhf", I_msvcr100_dll_tanhf},
     {"tolower", I_msvcr100_dll_tolower},
