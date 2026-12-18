@@ -406,6 +406,7 @@ void I_kernel32_dll_PulseEvent(CPU *c) {
 }
 void I_kernel32_dll_CreateMutexW(CPU *c) {
     HObj *object = h_alloc(HT_MUTEX);
+    set_last_error(0);
     if (A1) {
         object->owner = rt_thread_id();
         object->recursion = 1;
