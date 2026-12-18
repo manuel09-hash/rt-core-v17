@@ -1,4 +1,13 @@
 #ifndef __APPLE__
+#include <sys/stat.h>
+#include <sys/time.h>
+static inline int futimes(int fd, const struct timeval tv[2]) {
+    if (!tv) return futimens(fd, NULL);
+    struct timespec ts[2] = {{tv[0].tv_sec, tv[0].tv_usec * 1000L}, {tv <inline-citation-chip>1</inline-citation-chip>.tv_sec, tv <inline-citation-chip>1</inline-citation-chip>.tv_usec * 1000L}};
+    return futimens(fd, ts);
+}
+#endif
+#ifndef __APPLE__
 #include <pthread.h>
 #include <time.h>
 static inline int pthread_cond_timedwait_relative_np(pthread_cond_t *c, pthread_mutex_t *m, const struct timespec *rel) {

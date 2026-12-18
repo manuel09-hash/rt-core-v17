@@ -669,7 +669,9 @@ void I_wsock32_dll__57(CPU *c) {
 // IpAddressList +440 (IP_ADDR_STRING: Next +0, IpAddress[16] +8, IpMask[16] +24, Context +40), GatewayList +488.
 #include <ifaddrs.h>
 #include <net/if.h>
+#ifdef __APPLE__
 #include <net/if_dl.h>
+#endif
 #include <arpa/inet.h>
 #define ADAPTER_SIZE 704
 #define ADAPTER_COMBO_INDEX 8
@@ -716,6 +718,7 @@ void I_iphlpapi_dll_GetAdaptersInfo(CPU *c) {
             ifa->ifa_netmask ? ((struct sockaddr_in *)ifa->ifa_netmask)->sin_addr : (struct in_addr){ 0 };
         adapters[count].has_mac = 0;
         adapters[count].index = if_nametoindex(ifa->ifa_name);
+#ifdef __APPLE__
         for (struct ifaddrs *link = ifs; link; link = link->ifa_next)
             if (link->ifa_addr && link->ifa_addr->sa_family == AF_LINK && !strcmp(link->ifa_name, ifa->ifa_name)) {
                 struct sockaddr_dl *dl = (struct sockaddr_dl *)link->ifa_addr;
@@ -724,6 +727,7 @@ void I_iphlpapi_dll_GetAdaptersInfo(CPU *c) {
                     adapters[count].has_mac = 1;
                 }
             }
+#endif
         count++;
     }
     freeifaddrs(ifs);
@@ -895,7 +899,8 @@ void I_iphlpapi_dll_GetAdaptersAddresses(CPU *c) {
                 continue;
             if (ifa->ifa_flags & IFF_LOOPBACK)
                 is_loopback = 1;
-            if (ifa->ifa_addr && ifa->ifa_addr->sa_family == AF_LINK) {
+    #ifdef __APPLE__
+        if (ifa->ifa_addr && ifa->ifa_addr->sa_family == AF_LINK) {
                 struct sockaddr_dl *dl = (struct sockaddr_dl *)ifa->ifa_addr;
                 if (dl->sdl_alen == 6) {
                     memcpy(mac, LLADDR(dl), 6);

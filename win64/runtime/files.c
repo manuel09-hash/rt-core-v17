@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include <sys/uio.h>
+#include <sys/vfs.h>
 // kernel32 file system: Windows paths mapped onto the host, file handles over POSIX fds,
 // directory search, volume queries, FILETIME conversions and the console bits of std I/O.
 //
