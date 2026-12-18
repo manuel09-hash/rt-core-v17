@@ -151,11 +151,13 @@ static void sanitize_sym(const char *src, char *dst, size_t max) {
     dst[i] = 0;
 }
 
+extern gfn msvcr100_bridge_lookup(const char *sym);
 gfn msvcr100_resolve(const char *name) {
     int is_crt = (strncmp(name, "msvcr100.dll!", 13) == 0);
     int is_cpp = (strncmp(name, "msvcp100.dll!", 13) == 0);
     if (!is_crt && !is_cpp)
         return NULL;
+    if (is_crt) { gfn f = msvcr100_bridge_lookup(name + 13); if (f) return f; }
 
     static void *self = NULL;
     if (!self) {
