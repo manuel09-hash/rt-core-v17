@@ -19,7 +19,7 @@ jobs:
         run: |
           git clone --depth 1 https://github.com/doitsujin/dxvk.git dxvk
           cd dxvk
-          git submodule update --init --depth 1 include/vulkan include/spirv
+          git submodule update --init --recursive --depth 1
           cd ..
           git clone --depth 1 --branch release-3.2.8 https://github.com/libsdl-org/SDL.git sdl3
 
