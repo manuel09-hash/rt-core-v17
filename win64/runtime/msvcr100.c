@@ -1,3 +1,4 @@
+#define _GNU_SOURCE
 #include <dlfcn.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -66,9 +67,39 @@ void I_msvcr100_dll__XcptFilter(CPU *c) { c->rax = 0; }
 void I_msvcr100_dll__onexit(CPU *c) { c->rax = c->rcx; }
 void I_msvcr100_dll___dllonexit(CPU *c) { c->rax = c->rcx; }
 void I_msvcr100_dll__cexit(CPU *c) { c->rax = 0; }
+void I_msvcr100_dll__ismbblead(CPU *c) { c->rax = 0; }
+
 void I_msvcr100_dll__amsg_exit(CPU *c) {
-    rt_log("[msvcr100] _amsg_exit(%d)\n", (int)c->rcx);
+    rt_log("[msvcr100] _amsg_exit(%d)", (int)c->rcx);
     exit(1);
+}
+
+void I_msvcr100_dll_wcscpy_s(CPU *c) {
+    uint16_t *dst = (uint16_t *)(uintptr_t)c->rcx;
+    size_t n = (size_t)c->rdx;
+    const uint16_t *src = (const uint16_t *)(uintptr_t)c->r8;
+    if (!dst || !src || n == 0) { c->rax = 22; return; }
+    size_t i = 0;
+    while (i + 1 < n && src[i]) { dst[i] = src[i]; i++; }
+    dst[i] = 0;
+    c->rax = 0;
+}
+
+static uint16_t wlower(uint16_t ch) {
+    return (ch >= 'A' && ch <= 'Z') ? (uint16_t)(ch + 32) : ch;
+}
+
+void I_msvcr100_dll__wcsnicmp(CPU *c) {
+    const uint16_t *a = (const uint16_t *)(uintptr_t)c->rcx;
+    const uint16_t *b = (const uint16_t *)(uintptr_t)c->rdx;
+    size_t n = (size_t)c->r8;
+    for (size_t i = 0; i < n; i++) {
+        uint16_t ca = wlower(a[i]);
+        uint16_t cb = wlower(b[i]);
+        if (ca != cb) { c->rax = (uint64_t)(int64_t)((int)ca - (int)cb); return; }
+        if (ca == 0) break;
+    }
+    c->rax = 0;
 }
 
 static pthread_mutex_t g_crt_locks[64];
@@ -117,7 +148,7 @@ static void sanitize_sym(const char *src, char *dst, size_t max) {
                  (ch >= '0' && ch <= '9') || ch == '_';
         dst[i] = ok ? ch : '_';
     }
-    dst[i] = '\0';
+    dst[i] = 0;
 }
 
 gfn msvcr100_resolve(const char *name) {
@@ -126,13 +157,21 @@ gfn msvcr100_resolve(const char *name) {
     if (!is_crt && !is_cpp)
         return NULL;
 
+    static void *self = NULL;
+    if (!self) {
+        Dl_info info;
+        if (dladdr((void *)msvcr100_resolve, &info) && info.dli_fname)
+            self = dlopen(info.dli_fname, RTLD_NOLOAD | RTLD_NOW);
+        if (!self) self = RTLD_DEFAULT;
+    }
+
     char clean[256];
     sanitize_sym(name + 13, clean, sizeof clean);
 
     char full[320];
     if (is_cpp) {
         snprintf(full, sizeof full, "I_msvcp140_dll_%s", clean);
-        return (gfn)dlsym(RTLD_DEFAULT, full);
+        return (gfn)dlsym(self, full);
     }
 
     static const char *prefixes[] = {
@@ -154,7 +193,7 @@ gfn msvcr100_resolve(const char *name) {
     };
     for (size_t i = 0; i < sizeof(prefixes) / sizeof(prefixes[0]); i++) {
         snprintf(full, sizeof full, "%s%s", prefixes[i], clean);
-        void *sym = dlsym(RTLD_DEFAULT, full);
+        void *sym = dlsym(self, full);
         if (sym) return (gfn)sym;
     }
     return NULL;
