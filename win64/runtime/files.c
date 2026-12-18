@@ -489,6 +489,7 @@ static void create_file(CPU *c, int wide) {
         }
     }
     int fd = open(host, open_flags, 0644);
+    { static int ftr = 0; if (ftr < 60) { ftr++; rt_log("[file] %s (disp=%d) -> %s (fd=%d err=%d)", win, disposition, host, fd, fd < 0 ? errno : 0); } }
     if (fd < 0) {
         set_last_error(errno_err(errno, host));
         goto fail;
