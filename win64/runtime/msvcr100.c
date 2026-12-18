@@ -67,8 +67,7 @@ void I_msvcr100_dll__onexit(CPU *c) { c->rax = c->rcx; }
 void I_msvcr100_dll___dllonexit(CPU *c) { c->rax = c->rcx; }
 void I_msvcr100_dll__cexit(CPU *c) { c->rax = 0; }
 void I_msvcr100_dll__amsg_exit(CPU *c) {
-    rt_log("[msvcr100] _amsg_exit(%d)
-", (int)c->rcx);
+    rt_log("[msvcr100] _amsg_exit(%d)\n", (int)c->rcx);
     exit(1);
 }
 
