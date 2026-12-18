@@ -28,6 +28,7 @@ jobs:
           cd dxvk
           sed -i 's/libvulkan\.so\.1/libvulkan.so/g' src/vulkan/vulkan_loader.cpp
           sed -i 's/libSDL3\.so\.0/libSDL3.so/g' src/wsi/sdl3/wsi_platform_sdl3.cpp
+          grep -rl VK_KHR_LOAD_STORE_OP_NONE_EXTENSION_NAME src | xargs -r sed -i s/VK_KHR_LOAD_STORE_OP_NONE_EXTENSION_NAME/VK_EXT_LOAD_STORE_OP_NONE_EXTENSION_NAME/g
 
       - name: Create pkg-config & Meson cross-file for Android ARM64
         run: |
