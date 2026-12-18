@@ -1689,3 +1689,16 @@ API(filesystem, _findclose) {
 API(math, _fdopen) {
     I_api_ms_win_crt_stdio_l1_1_0_dll__fdopen(c);
 }
+
+void I_msvcr100_dll__vsnprintf_s(CPU *c) {
+    size_t length;
+    void *text = ucrt_format(0, 0, PTR(A3), AN(4), &length);
+    RET((uint64_t)put_snprintf_s(0, A0, A1, A2, text, length));
+    free(text);
+}
+void I_msvcr100_dll__vsnwprintf_s(CPU *c) {
+    size_t length;
+    void *text = ucrt_format(1, 0, PTR(A3), AN(4), &length);
+    RET((uint64_t)put_snprintf_s(1, A0, A1, A2, text, length));
+    free(text);
+}
