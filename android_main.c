@@ -62,9 +62,7 @@ int SDL_main(int argc, char *argv[]) {
         SDL_ShowSimpleMessageBox(
             SDL_MESSAGEBOX_INFORMATION,
             "Batman: Arkham Knight Recomp",
-            "Place your Batman: Arkham Knight PC files in:
-Android/data/com.arkhamrecomp.android/files/game/
-(so Binaries/Win64/BatmanAK.exe exists)",
+            "Place BatmanAK PC files in Android/data/com.arkhamrecomp.android/files/game/",
             NULL
         );
         return 0;
