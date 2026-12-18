@@ -31,7 +31,7 @@ jobs:
           CC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang"
           mkdir -p build_obj
           PASS=0; FAIL=0
-          for f in win64/runtime/*.c host/sdl3/*.c game.c; do
+          for f in win64/runtime/*.c host/sdl3/*.c game.c android_glue.c; do
             name=$(basename "$f")
             # Avoid overwriting same basenames (display.c, mouse.c, window.c)
             out="build_obj/$(echo "$f" | tr '/' '_').o"
@@ -46,6 +46,6 @@ jobs:
           done
           echo "=== ANDROID NDK COMPILE SUMMARY: $PASS PASS / $FAIL FAIL ==="
           echo "=== LINKING libarkham_runtime.so ==="
-          "$CC" -shared -Wl,--no-undefined build_obj/*.o \
+          "$CC" -shared -Wl,--no-undefined -Wl,--error-limit=0 build_obj/*.o \
             -L/tmp/SDL/build-android -lSDL3 -llog -landroid -lm -ldl -lz \
-            -o libarkham_runtime.so 2>&1 | head -n 60 || true
+            -o libarkham_runtime.so 2>&1 || true
