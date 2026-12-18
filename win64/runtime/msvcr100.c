@@ -12,11 +12,11 @@ static uint64_t g_acmdln_ptr = 0;
 static uint64_t g_wcmdln_ptr = 0;
 static int g_fmode_val = 0;
 static int g_commode_val = 0;
-static uint64_t g_empty_env <inline-citation-chip>1</inline-citation-chip> = {0};
+static uint64_t g_empty_env[4] = {0, 0, 0, 0};
 static uint64_t g_environ_ptr = 0;
 static uint64_t g_wenviron_ptr = 0;
 static char g_argv0_str[] = "BatmanAK.exe";
-static uint64_t g_argv_arr[2] = {0, 0};
+static uint64_t g_argv_arr[4] = {0, 0, 0, 0};
 
 uint64_t msvcr100_data_import(const char *name) {
     if (strncmp(name, "msvcr100.dll!", 13) != 0)
@@ -47,12 +47,11 @@ uint64_t msvcr100_data_import(const char *name) {
 
 // ---- MSVC 2010 CRT startup & helper functions ----
 void I_msvcr100_dll___getmainargs(CPU *c) {
-    // int __getmainargs(int *argc, char ***argv, char ***envp, int doWildCard, void *startInfo)
     g_argv_arr[0] = (uint64_t)(uintptr_t)g_argv0_str;
-    g_argv_arr <inline-citation-chip>1</inline-citation-chip> = 0;
-    if (c->rcx) wr32(c->rcx, 1);
-    if (c->rdx) wr64(c->rdx, (uint64_t)(uintptr_t)g_argv_arr);
-    if (c->r8)  wr64(c->r8,  (uint64_t)(uintptr_t)g_empty_env);
+*(g_argv_arr + 1) = 0;
+    if (c->rcx) *(uint32_t *)(uintptr_t)c->rcx = 1;
+    if (c->rdx) *(uint64_t *)(uintptr_t)c->rdx = (uint64_t)(uintptr_t)g_argv_arr;
+    if (c->r8)  *(uint64_t *)(uintptr_t)c->r8  = (uint64_t)(uintptr_t)g_empty_env;
     c->rax = 0;
 }
 
