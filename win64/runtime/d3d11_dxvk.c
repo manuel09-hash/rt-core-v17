@@ -210,11 +210,29 @@ static void bridge_adopt(void **objects, unsigned count, const BridgeInterface *
 static void bridge_adopt_by_iid(const GUID *iid, void **object);
 
 // The game called `target`, an address that is no guest function. Answers whether it was one of DXMT's.
+static void T_IDXGISwapChain_Present(CPU *c, uint64_t target);
+static void T_ID3D11DeviceContext_DrawIndexed(CPU *c, uint64_t target);
+static void T_ID3D11DeviceContext_Draw(CPU *c, uint64_t target);
+static volatile uint32_t g_frame_draws = 0;
+
 static int call_known_function(CPU *c, uint64_t target) {
     KnownFunction *function = find_known(target);
     if (!function)
         return 0;
-    function->shim(c, target);
+    if (function->shim == T_ID3D11DeviceContext_DrawIndexed || function->shim == T_ID3D11DeviceContext_Draw) {
+        __sync_fetch_and_add(&g_frame_draws, 1);
+        function->shim(c, target);
+    } else if (function->shim == T_IDXGISwapChain_Present) {
+        static uint32_t pres_cnt = 0;
+        uint32_t si = (uint32_t)c->rdx, fl = (uint32_t)c->r8;
+        function->shim(c, target);
+        pres_cnt++;
+        uint32_t draws = __sync_lock_test_and_set(&g_frame_draws, 0);
+        if (pres_cnt <= 10 || (pres_cnt % 60) == 0)
+            rt_log("[dxgi] Present #%u (sync=%u flags=0x%x draws=%u) -> hr=0x%08x", pres_cnt, si, fl, draws, (unsigned)(uint32_t)c->rax);
+    } else {
+        function->shim(c, target);
+    }
     c->rsp += 8;   // the return address the game's call pushed
     return 1;
 }
