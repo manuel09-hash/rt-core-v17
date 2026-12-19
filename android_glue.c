@@ -86,11 +86,79 @@ int host_tls_version(HostTls *tls) { (void)tls; return 0; }
 uint32_t host_tls_cipher(HostTls *tls) { (void)tls; return 0; }
 
 // ---- Gamepad (will wire to SDL3 Gamepad next) ----
+#include <jni.h>
+#include <pthread.h>
+#include <string.h>
+#include <SDL3/SDL.h>
+
+static pthread_mutex_t g_vpad_mu = PTHREAD_MUTEX_INITIALIZER;
+static uint32_t g_vpad_pkt = 1;
+static uint16_t g_vpad_btns = 0;
+static uint8_t  g_vpad_lt = 0, g_vpad_rt = 0;
+static int16_t  g_vpad_lx = 0, g_vpad_ly = 0, g_vpad_rx = 0, g_vpad_ry = 0;
+
 void gamepad_start(void) {}
-int gamepad_connected(int user) { (void)user; return 0; }
-int gamepad_state(int user, uint8_t out[16], int guide) { (void)user; (void)out; (void)guide; return 0; }
-int gamepad_rumble(int user, uint16_t left, uint16_t right) { (void)user; (void)left; (void)right; return 0; }
+int gamepad_connected(int user) { return user == 0 ? 1 : 0; }
+
+int gamepad_state(int user, uint8_t out[16], int guide) {
+    (void)guide;
+    if (user != 0) return 0;
+    pthread_mutex_lock(&g_vpad_mu);
+    uint32_t pkt = g_vpad_pkt;
+    uint16_t btns = g_vpad_btns;
+    uint8_t lt = g_vpad_lt, rt = g_vpad_rt;
+    int16_t lx = g_vpad_lx, ly = g_vpad_ly, rx = g_vpad_rx, ry = g_vpad_ry;
+    pthread_mutex_unlock(&g_vpad_mu);
+    memcpy(out + 0,  &pkt,  4);
+    memcpy(out + 4,  &btns, 2);
+    out[6] = lt;
+    out[7] = rt;
+    memcpy(out + 8,  &lx,   2);
+    memcpy(out + 10, &ly,   2);
+    memcpy(out + 12, &rx,   2);
+    memcpy(out + 14, &ry,   2);
+    return 1;
+}
+
+int gamepad_rumble(int user, uint16_t left, uint16_t right) {
+    (void)user; (void)left; (void)right; return 0;
+}
+
+JNIEXPORT void JNICALL Java_com_arkhamrecomp_android_ArkhamActivity_nativeSetPad(
+    JNIEnv *env, jclass cls, jint btns, jint lt, jint rt, jint lx, jint ly, jint rx, jint ry) {
+    (void)env; (void)cls;
+    pthread_mutex_lock(&g_vpad_mu);
+    g_vpad_btns = (uint16_t)btns;
+    g_vpad_lt = (uint8_t)lt;
+    g_vpad_rt = (uint8_t)rt;
+    g_vpad_lx = (int16_t)lx;
+    g_vpad_ly = (int16_t)ly;
+    g_vpad_rx = (int16_t)rx;
+    g_vpad_ry = (int16_t)ry;
+    g_vpad_pkt++;
+    pthread_mutex_unlock(&g_vpad_mu);
+}
+
+JNIEXPORT void JNICALL Java_com_arkhamrecomp_android_ArkhamActivity_nativeSendKey(
+    JNIEnv *env, jclass cls, jint scancode, jboolean down) {
+    (void)env; (void)cls;
+    SDL_Event ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+    ev.key.scancode = (SDL_Scancode)scancode;
+    ev.key.key = SDL_GetKeyFromScancode((SDL_Scancode)scancode, SDL_KMOD_NONE, false);
+    ev.key.down = down ? true : false;
+    SDL_PushEvent(&ev);
+}
 void gamepad_battery(int user, uint8_t *type, uint8_t *level) { (void)user; if (type) *type = 0; if (level) *level = 0; }
 
 // ---- GPU capture debug stub ----
 void rt_gpu_capture_frame(void) {}
+
+
+extern volatile uint64_t g_arkham_present_frames;
+JNIEXPORT jlong JNICALL Java_com_arkhamrecomp_android_ArkhamActivity_nativeGetPresentFrames(
+    JNIEnv *env, jclass cls) {
+    (void)env; (void)cls;
+    return (jlong)__atomic_load_n(&g_arkham_present_frames, __ATOMIC_RELAXED);
+}
