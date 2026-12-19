@@ -26,21 +26,13 @@ s = s.replace("LoadLibraryA(dllName)", "arkham_load_vulkan(dllName)", 1)
 open(p, "w").write(s)
 print("Patched", p)
 
-# Ignore VK_SUBOPTIMAL_KHR on Android (landscape preTransform)
-import os, re
-patched = 0
-for root, _, files in os.walk('src'):
-    for fn in files:
-        if not fn.endswith('.cpp'): continue
-        fp = os.path.join(root, fn)
-        ps = open(fp).read()
-        if 'VK_SUBOPTIMAL_KHR' not in ps: continue
-        ns, n = re.subn(
-            r'((\w+)\s*=\s*[^;]*vk(?:AcquireNextImage|QueuePresent)KHR\([^;]*\);)',
-            r'\1    if (\2 == VK_SUBOPTIMAL_KHR) \2 = VK_SUCCESS;',
-            ps)
-        if n > 0:
-            open(fp, 'w').write(ns)
-            print(f'Patched {fp} ({n} sites)')
-            patched += n
-assert patched > 0, 'No acquire/present sites patched!'
+# Ignore VK_SUBOPTIMAL_KHR on Android landscape surfaces
+pp = 'src/dxvk/dxvk_presenter.cpp'
+ps = open(pp).read()
+a1 = 'acquire, VK_NULL_HANDLE, &m_imageIndex);'
+a2 = 'm_device->queues().graphics.queueHandle, &info);'
+assert a1 in ps and a2 in ps, 'presenter anchors missing'
+ps = ps.replace(a1, a1 + ' if (m_acquireStatus == VK_SUBOPTIMAL_KHR) m_acquireStatus = VK_SUCCESS;')
+ps = ps.replace(a2, a2 + ' if (status == VK_SUBOPTIMAL_KHR) status = VK_SUCCESS;')
+open(pp, 'w').write(ps)
+print('Patched src/dxvk/dxvk_presenter.cpp (4 sites)')
