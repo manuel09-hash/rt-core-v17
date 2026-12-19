@@ -72,7 +72,20 @@ jobs:
           CC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang"
           "$CC" -O1 -fPIC -c -DHOST_SDL3 -D__ANDROID__ -fno-strict-aliasing -fwrapv -Wno-everything -Iwin64/runtime -I. -Iak_src ak_src/code_0000.c -o build_ak/code_0000.o
           "$CC" -O1 -fPIC -c -DHOST_SDL3 -D__ANDROID__ -fno-strict-aliasing -fwrapv -Wno-everything -Iwin64/runtime -I. -Iak_src ak_src/code_0200.c -o build_ak/code_0200.o
-          echo "✅ Hot-patched code_0000.o and code_0200.o"
+          for fn in 14108d7a0 14000a4e0 14108e3c0; do
+            F=$(grep -rl "^void F_${fn}(CPU" ak_src/*.c | head -1)
+            if [ -n "$F" ]; then
+              if [ "$fn" = "14108d7a0" ]; then
+                sed -i '0,/c->fn = 0x14108d7a0ull;/s//c->fn = 0x14108d7a0ull; { extern void rt_ensure_d3d_device(CPU *, uint64_t); rt_ensure_d3d_device(c, c->rcx); }/' "$F"
+              else
+                sed -i "0,/c->fn = 0x${fn}ull;/s//c->fn = 0x${fn}ull; { extern void rt_log(const char *, ...); extern uint32_t rt_thread_id(void); rt_log(\"[trace] F_${fn} enter tid=%u\", rt_thread_id()); }/" "$F"
+              fi
+              out="build_ak/$(basename "$F" .c).o"
+              "$CC" -O1 -fPIC -c -DHOST_SDL3 -D__ANDROID__ -fno-strict-aliasing -fwrapv -Wno-everything -Iwin64/runtime -I. -Iak_src "$F" -o "$out"
+              echo "✅ Hot-patched $F ($fn)"
+            fi
+          done
+          echo "✅ Hot-patched all guard + trace objects"
 
       - name: Cache Compiled PhysX/APEX Objects
         id: cache-physx

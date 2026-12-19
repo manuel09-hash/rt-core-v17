@@ -468,3 +468,30 @@ uint64_t rt_wait_nonzero64(uint64_t addr) {
     rt_log("[wait] tid=%u gave up: device still NULL", rt_thread_id());
     return 0;
 }
+
+/* ---- D3D device guard ---- */
+extern void F_14109ec20(CPU *c);
+static inline uint64_t rt_rd64_u(uint64_t addr) {
+    uint64_t v;
+    __builtin_memcpy(&v, (const void *)(uintptr_t)addr, 8);
+    return v;
+}
+static inline void rt_wr64_u(uint64_t addr, uint64_t v) {
+    __builtin_memcpy((void *)(uintptr_t)addr, &v, 8);
+}
+void rt_ensure_d3d_device(CPU *c, uint64_t rhi) {
+    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+    if (!rhi || rt_rd64_u(rhi + 0x2c)) return;
+    rt_log("[guard] device NULL in CreateBuffer tid=%u rhi=0x%llx", rt_thread_id(), (unsigned long long)rhi);
+    pthread_mutex_lock(&mu);
+    if (!rt_rd64_u(rhi + 0x2c)) {
+        CPU saved = *c;
+        c->rcx = rhi;
+        c->rsp -= 0x28;
+        rt_wr64_u(c->rsp, 0x14108d7a0ull);
+        F_14109ec20(c);
+        *c = saved;
+        rt_log("[guard] InitD3DDevice done, device=0x%llx", (unsigned long long)rt_rd64_u(rhi + 0x2c));
+    }
+    pthread_mutex_unlock(&mu);
+}
