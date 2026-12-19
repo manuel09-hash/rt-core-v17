@@ -560,9 +560,14 @@ void *rt_hang_watchdog(void *arg) {
     for (int i = 1; i <= 6; i++) {
         sleep(5);
         uint64_t mfn = g_wd_main_cpu ? g_wd_main_cpu->fn : 0;
+        uint64_t mrsp = g_wd_main_cpu ? g_wd_main_cpu->rsp : 0;
+        uint64_t mret = mrsp ? rt_rd64_u(mrsp) : 0;
         uint64_t rfn = g_wd_render_cpu ? g_wd_render_cpu->fn : 0;
-        rt_log("[watchdog +%ds] GameThread fn=0x%llx | RenderThread fn=0x%llx",
-               i * 5, (unsigned long long)mfn, (unsigned long long)rfn);
+        uint64_t rrsp = g_wd_render_cpu ? g_wd_render_cpu->rsp : 0;
+        uint64_t rret = rrsp ? rt_rd64_u(rrsp) : 0;
+        rt_log("[watchdog +%ds] GameThread fn=0x%llx ret=0x%llx | RenderThread fn=0x%llx ret=0x%llx",
+               i * 5, (unsigned long long)mfn, (unsigned long long)mret,
+               (unsigned long long)rfn, (unsigned long long)rret);
     }
     return NULL;
 }
