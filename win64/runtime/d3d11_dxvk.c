@@ -506,6 +506,8 @@ void rt_ensure_d3d_device(CPU *c, uint64_t rhi) {
 /* FSuspendRenderingThread ctor bypass while rt_ensure_d3d_device runs on RenderingThread */
 int rt_suspend_bypass(CPU *c) {
     if (!rt_in_dev_guard) return 0;
+    rt_log("[bypass] rt_suspend_bypass ENTER rcx=0x%llx rdx=0x%llx",
+           (unsigned long long)c->rcx, (unsigned long long)c->rdx);
     uint64_t o = c->rcx;
     uint32_t g_thr = 0, zero = 0, rdx32 = (uint32_t)c->rdx;
     __builtin_memcpy(&g_thr, (const void *)(uintptr_t)0x1431d652cull, 4);
@@ -565,9 +567,19 @@ void *rt_hang_watchdog(void *arg) {
         uint64_t rfn = g_wd_render_cpu ? g_wd_render_cpu->fn : 0;
         uint64_t rrsp = g_wd_render_cpu ? g_wd_render_cpu->rsp : 0;
         uint64_t rret = rrsp ? rt_rd64_u(rrsp) : 0;
-        rt_log("[watchdog +%ds] GameThread fn=0x%llx ret=0x%llx | RenderThread fn=0x%llx ret=0x%llx",
+        uint64_t q_comp = rt_rd64_u(0x143a8e998ull);
+        uint64_t q_sub  = rt_rd64_u(0x143a8e9a4ull);
+        uint32_t g_thr  = 0;
+        __builtin_memcpy(&g_thr, (const void *)(uintptr_t)0x1431d652cull, 4);
+        uint64_t mrdi = g_wd_main_cpu ? g_wd_main_cpu->rdi : 0;
+        uint64_t mrbx = g_wd_main_cpu ? g_wd_main_cpu->rbx : 0;
+        uint32_t mval = 0;
+        if (mrdi > 0x10000) __builtin_memcpy(&mval, (const void *)(uintptr_t)mrdi, 4);
+        rt_log("[watchdog +%ds] Game fn=0x%llx ret=0x%llx (rdi=0x%llx val=%u target=%llu) | Render fn=0x%llx ret=0x%llx | Q comp=%llu sub=%llu g_thr=%u",
                i * 5, (unsigned long long)mfn, (unsigned long long)mret,
-               (unsigned long long)rfn, (unsigned long long)rret);
+               (unsigned long long)mrdi, mval, (unsigned long long)mrbx,
+               (unsigned long long)rfn, (unsigned long long)rret,
+               (unsigned long long)q_comp, (unsigned long long)q_sub, g_thr);
     }
     return NULL;
 }
