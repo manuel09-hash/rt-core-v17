@@ -356,7 +356,7 @@ static void sync_rect(Win *win) {
             int32_t screen[4];
             rt_primary_rect(screen);
             win->cw = (screen[2] - screen[0]) > 0 ? (screen[2] - screen[0]) : 1280;
-            win->ch = (screen[3] - screen <inline-citation-chip>1</inline-citation-chip>) > 0 ? (screen[3] - screen <inline-citation-chip>1</inline-citation-chip>) : 720;
+            win->ch = (screen[3] - *(screen + 1)) > 0 ? (screen[3] - *(screen + 1)) : 720;
         }
     }
 }
