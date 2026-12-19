@@ -27,11 +27,20 @@ open(p, "w").write(s)
 print("Patched", p)
 
 # Ignore VK_SUBOPTIMAL_KHR on Android (landscape preTransform)
-import re
-pp = 'src/dxvk/dxvk_presenter.cpp'
-ps = open(pp).read()
-assert 'VK_SUBOPTIMAL_KHR' in ps, 'VK_SUBOPTIMAL_KHR not found'
-ps = re.sub(r'((\w+)\s*=\s*[^;]*vk(?:AcquireNextImage|QueuePresent)KHR\([^;]*\);)', r'\1    if (\2 == VK_SUBOPTIMAL_KHR) \2 = VK_SUCCESS;', ps)
-ps = ps.replace('== VK_SUBOPTIMAL_KHR', '== (VkResult)0x7FFFFFFF')
-open(pp, 'w').write(ps)
-print('✅ Patched dxvk_presenter.cpp to ignore VK_SUBOPTIMAL_KHR')
+import os, re
+patched = 0
+for root, _, files in os.walk('src'):
+    for fn in files:
+        if not fn.endswith('.cpp'): continue
+        fp = os.path.join(root, fn)
+        ps = open(fp).read()
+        if 'VK_SUBOPTIMAL_KHR' not in ps: continue
+        ns, n = re.subn(
+            r'((\w+)\s*=\s*[^;]*vk(?:AcquireNextImage|QueuePresent)KHR\([^;]*\);)',
+            r'\1    if (\2 == VK_SUBOPTIMAL_KHR) \2 = VK_SUCCESS;',
+            ps)
+        if n > 0:
+            open(fp, 'w').write(ns)
+            print(f'Patched {fp} ({n} sites)')
+            patched += n
+assert patched > 0, 'No acquire/present sites patched!'
