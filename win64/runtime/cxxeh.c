@@ -351,6 +351,36 @@ static int fh3_state(uint64_t base, uint64_t func_info, uint64_t pc) {
     return state;
 }
 // run the unwind map actions (destructors) from state `from` down to `to`
+static uint64_t eh_call_funclet(CPU *c, uint64_t addr, uint64_t a0, uint64_t a1) {
+    if (addr >= 0x140000000ull && addr < 0x145000000ull) {
+        const uint8_t *p = (const uint8_t *)PTR(addr);
+        uint64_t target = 0, obj = a0;
+        if (p[0] == 0x48 && *(p + 1) == 0x8d && p[2] == 0x8a && p[7] == 0xe9) {
+            int32_t disp, rel; memcpy(&disp, p + 3, 4); memcpy(&rel, p + 8, 4);
+            obj = a1 + (int64_t)disp; target = addr + 12 + (int64_t)rel;
+        } else if (p[0] == 0x48 && *(p + 1) == 0x8d && p[2] == 0x4a && p[4] == 0xe9) {
+            int8_t disp = (int8_t)p[3]; int32_t rel; memcpy(&rel, p + 5, 4);
+            obj = a1 + (int64_t)disp; target = addr + 9 + (int64_t)rel;
+        } else if (p[0] == 0x48 && *(p + 1) == 0x8b && p[2] == 0x8a && p[7] == 0xe9) {
+            int32_t disp, rel; memcpy(&disp, p + 3, 4); memcpy(&rel, p + 8, 4);
+            obj = rd64(a1 + (int64_t)disp); target = addr + 12 + (int64_t)rel;
+        } else if (p[0] == 0x48 && *(p + 1) == 0x8b && p[2] == 0x4a && p[4] == 0xe9) {
+            int8_t disp = (int8_t)p[3]; int32_t rel; memcpy(&rel, p + 5, 4);
+            obj = rd64(a1 + (int64_t)disp); target = addr + 9 + (int64_t)rel;
+        } else if (p[0] == 0x48 && *(p + 1) == 0x8d && p[2] == 0x05 && p[7] == 0xc3) {
+            int32_t rel; memcpy(&rel, p + 3, 4); return addr + 7 + (int64_t)rel;
+        } else if (p[0] == 0xc3) {
+            return 0;
+        }
+        if (target) {
+            uint64_t targs[2] = { obj, a1 };
+            return guest_call(c, target, 2, targs);
+        }
+    }
+    uint64_t args[2] = { a0, a1 };
+    return guest_call(c, addr, 2, args);
+}
+
 static void fh3_unwind(CPU *c, uint64_t base, uint64_t func_info, int from, int to, uint64_t establisher_frame) {
     uint64_t unwind_map = base + rd32(func_info + FUNCINFO_UNWIND_MAP);
     int max_state = (int32_t)rd32(func_info + FUNCINFO_MAX_STATE);
@@ -360,7 +390,7 @@ static void fh3_unwind(CPU *c, uint64_t base, uint64_t func_info, int from, int 
         uint32_t action = rd32(entry + UNWIND_MAP_ACTION);
         if (action) {
             uint64_t args[2] = { 0, establisher_frame };
-            guest_call(c, base + action, 2, args);
+            eh_call_funclet(c, base + action, args[0], *(args + 1));
         }
         from = next;
     }
@@ -821,7 +851,7 @@ void rt_cxx_throw(CPU *c, uint64_t thrown_object, uint64_t throw_info) {
         active->have_above = have_above;
     }
     uint64_t args[2] = { 0, catching->establisher };
-    uint64_t continuation = guest_call(c, clause.funclet, 2, args);
+    uint64_t continuation = eh_call_funclet(c, clause.funclet, args[0], *(args + 1));
     // __CxxFrameHandler4: the catch block returned which of its continuations, not the address
     if (clause.continuation_count && continuation < (uint64_t)clause.continuation_count)
         continuation = clause.continuation[continuation];
