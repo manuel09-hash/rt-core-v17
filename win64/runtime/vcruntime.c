@@ -296,3 +296,7 @@ VC(__CxxFrameHandler4) {
 VC(__C_specific_handler) {
     RET(1);
 }
+
+void I_msvcr100_dll__CxxThrowException(CPU *c) { I_vcruntime140_dll__CxxThrowException(c); }
+
+void I_msvcr100_dll___CxxFrameHandler3(CPU *c) { I_vcruntime140_dll___CxxFrameHandler3(c); }
