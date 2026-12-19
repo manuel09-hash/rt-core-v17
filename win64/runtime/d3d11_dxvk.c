@@ -498,7 +498,16 @@ void rt_ensure_d3d_device(CPU *c, uint64_t rhi) {
         rt_wr64_u(c->rsp, 0x14108d7a0ull);
         rt_in_dev_guard = 1; F_14109ec20(c); rt_in_dev_guard = 0;
         *c = saved;
-                g_d3d_init_done = 1;
+                {
+            uint32_t susp = 0, zero = 0;
+            __builtin_memcpy(&susp, (const void *)(uintptr_t)0x1431d653cull, 4);
+            if (susp != 0) {
+                __builtin_memcpy((void *)(uintptr_t)0x1431d653cull, &zero, 4);
+                __sync_synchronize();
+                rt_log("[guard] Reset GIsRenderingThreadSuspended 0x%x -> 0", susp);
+            }
+        }
+        g_d3d_init_done = 1;
         rt_log("[guard] InitD3DDevice done, device=0x%llx", (unsigned long long)rt_rd64_u(rhi + 0x2c));
         g_wd_render_cpu = c;
         { static int wd_started = 0; if (!wd_started) { wd_started = 1; pthread_t t; extern void *rt_hang_watchdog(void *); if (pthread_create(&t, NULL, rt_hang_watchdog, NULL) == 0) pthread_detach(t); } }
@@ -586,3 +595,15 @@ void *rt_hang_watchdog(void *arg) {
     }
     return NULL;
 }
+
+void I_nvgsa_x64_dll_GFSDK_GSA_ReleaseSDK(CPU *c) { RET(0); }
+
+void I_nvgsa_x64_dll_GFSDK_GSA_RegisterOption(CPU *c) { RET(0); }
+
+void I_nvgsa_x64_dll_GFSDK_GSA_LoadConfigFile(CPU *c) { RET(0); }
+
+void I_nvgsa_x64_dll_GFSDK_GSA_SaveConfigFile(CPU *c) { RET(0); }
+
+void I_nvgsa_x64_dll_GFSDK_GSA_SetOptionValue(CPU *c) { RET(0); }
+
+void I_nvgsa_x64_dll_GFSDK_GSA_GetOptionValue(CPU *c) { RET(0); }
