@@ -360,6 +360,7 @@ static void open_libraries(void) {
 // HRESULT D3D11CreateDevice(adapter, driver type, software, flags, feature levels, their count, SDK version,
 //                           device out, feature level out, immediate context out)
 void I_d3d11_dll_D3D11CreateDevice(CPU *c) {
+    rt_log("[d3d11] D3D11CreateDevice ENTER tid=%u", rt_thread_id());
     pthread_once(&libraries_once, open_libraries);
     if (!host_create_device) {
         RET(E_FAIL_GUEST);
@@ -384,6 +385,7 @@ void I_d3d11_dll_D3D11CreateDevice(CPU *c) {
 // HRESULT D3D11CreateDeviceAndSwapChain(the same first seven, swap chain description, swap chain out, device out,
 //                                       feature level out, immediate context out)
 void I_d3d11_dll_D3D11CreateDeviceAndSwapChain(CPU *c) {
+    rt_log("[d3d11] D3D11CreateDeviceAndSwapChain ENTER tid=%u", rt_thread_id());
     pthread_once(&libraries_once, open_libraries);
     if (!host_create_device_and_swap_chain) {
         RET(E_FAIL_GUEST);
@@ -449,4 +451,20 @@ void I_dxgi_dll_CreateDXGIFactory2(CPU *c) {
     if (SUCCEEDED(result))
         bridge_adopt_by_iid(ARGUMENT(const GUID *, 1), ARGUMENT(void **, 2));
     RETURN(result);
+}
+
+uint64_t rt_wait_nonzero64(uint64_t addr) {
+    uint64_t v = __atomic_load_n((uint64_t *)(uintptr_t)addr, __ATOMIC_ACQUIRE);
+    if (v) return v;
+    rt_log("[wait] tid=%u waiting for device at 0x%llx", rt_thread_id(), (unsigned long long)addr);
+    for (int i = 0; i < 120000; i++) {
+        usleep(1000);
+        v = __atomic_load_n((uint64_t *)(uintptr_t)addr, __ATOMIC_ACQUIRE);
+        if (v) {
+            rt_log("[wait] tid=%u device ready after %d ms (dev=0x%llx)", rt_thread_id(), i, (unsigned long long)v);
+            return v;
+        }
+    }
+    rt_log("[wait] tid=%u gave up: device still NULL", rt_thread_id());
+    return 0;
 }
