@@ -336,3 +336,6 @@ gfn msvcr100_bridge_lookup(const char *sym) {
         if (strcmp(g_msvcr_table[i].name, sym) == 0) return g_msvcr_table[i].fn;
     return NULL;
 }
+
+extern void I_api_ms_win_crt_runtime_l1_1_0_dll__beginthreadex(CPU *c);
+void I_msvcr100_dll__beginthreadex(CPU *c) { I_api_ms_win_crt_runtime_l1_1_0_dll__beginthreadex(c); }

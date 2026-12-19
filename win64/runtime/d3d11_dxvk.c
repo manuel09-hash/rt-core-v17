@@ -221,6 +221,30 @@ static int call_known_function(CPU *c, uint64_t target) {
 
 #include "d3d11_thunks.h"
 
+static void T_ID3D11Device_CreateTexture2D(CPU *c, uint64_t target) {
+    const D3D11_TEXTURE2D_DESC *in_desc = ARGUMENT(const D3D11_TEXTURE2D_DESC *, 1);
+    D3D11_TEXTURE2D_DESC desc;
+    if (in_desc) {
+        desc = *in_desc;
+        if (desc.Width == 0) desc.Width = 1;
+        if (desc.Height == 0) desc.Height = 1;
+        if (desc.SampleDesc.Count == 0) desc.SampleDesc.Count = 1;
+        if (desc.SampleDesc.Count == 1 && desc.SampleDesc.Quality != 0) {
+            rt_log("[d3d11] CreateTexture2D fix: Count=1 Quality=%u -> 0 (fmt=%u %ux%u)",
+                   desc.SampleDesc.Quality, desc.Format, desc.Width, desc.Height);
+            desc.SampleDesc.Quality = 0;
+        }
+        c->rdx = (uint64_t)(uintptr_t)&desc;
+    }
+    T_ID3D11Device_CreateTexture2D_raw(c, target);
+    if ((int32_t)c->rax < 0 && in_desc) {
+        rt_log("[d3d11] CreateTexture2D FAILED hr=0x%08x (%ux%u mips=%u arr=%u fmt=%u sc=%u sq=%u use=%u bind=0x%x misc=0x%x)",
+               (unsigned)(uint32_t)c->rax, desc.Width, desc.Height, desc.MipLevels, desc.ArraySize,
+               desc.Format, desc.SampleDesc.Count, desc.SampleDesc.Quality,
+               desc.Usage, desc.BindFlags, desc.MiscFlags);
+    }
+}
+
 static void bridge_adopt_by_iid(const GUID *iid, void **object) {
     if (!object || !*object)
         return;
