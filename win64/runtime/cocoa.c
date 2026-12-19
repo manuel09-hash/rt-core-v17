@@ -491,6 +491,10 @@ static void get_client_work(void *context) {   // main thread
 }
 
 void cocoa_window_set_client(void *window, int x, int y, int width, int height) {
+    if (width <= 0 || height <= 0) {
+        rt_log("[cocoa] ignored 0x0 set_client (%d,%d %dx%d)", x, y, width, height);
+        return;
+    }
     ClientRect rect = { .window = window, .x = x, .y = y, .width = width, .height = height };
     host_run_on_ui_thread(set_client_work, &rect);
 }
