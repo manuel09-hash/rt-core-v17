@@ -67,3 +67,33 @@ new = (
 ws = ws.replace(old, new, 1)
 open(wp, 'w').write(ws)
 print('Patched src/wsi/sdl3/wsi_window_sdl3.cpp (dlsym)')
+
+# ---- diag: present status + ANativeWindow info ----
+ps = open(pp).read()
+m = 'if (status == VK_SUBOPTIMAL_KHR) status = VK_SUCCESS;'
+assert m in ps
+ps = ps.replace(m, '{ static int n = 0; if (status != VK_SUCCESS || n++ < 3) Logger::warn(str::format("PRESENT status=", int(status))); } ' + m)
+open(pp, 'w').write(ps)
+
+ws = open(wp).read()
+if '<android/native_window.h>' not in ws:
+    ws = '#include <android/native_window.h>' + chr(10) + ws
+k = 'Logger::info(str::format("SDL3 WSI: direct vkCreateAndroidSurfaceKHR -> ", int(vr)));'
+assert k in ws
+ws = ws.replace(k, k + ' Logger::info(str::format("ANW ", ANativeWindow_getWidth((ANativeWindow*)nativeWin), "x", ANativeWindow_getHeight((ANativeWindow*)nativeWin), " fmt=", ANativeWindow_getFormat((ANativeWindow*)nativeWin)));', 1)
+open(wp, 'w').write(ws)
+print('diag patched')
+
+# ---- diag: present status + ANativeWindow info ----
+ps = open(pp).read()
+m = 'if (status == VK_SUBOPTIMAL_KHR) status = VK_SUCCESS;'
+assert m in ps
+ps = ps.replace(m, '{ static int n = 0; if (status != VK_SUCCESS || n++ < 3) Logger::warn(str::format("PRESENT status=", int(status))); } ' + m)
+open(pp, 'w').write(ps)
+ws = open(wp).read()
+k = 'Logger::info(str::format("SDL3 WSI: direct vkCreateAndroidSurfaceKHR -> ", int(vr)));'
+assert k in ws
+anw = ' { void* al = dlopen("libandroid.so", RTLD_LAZY); auto gw = al ? (int32_t(*)(void*))dlsym(al, "ANativeWindow_getWidth") : nullptr; auto gh = al ? (int32_t(*)(void*))dlsym(al, "ANativeWindow_getHeight") : nullptr; auto gf = al ? (int32_t(*)(void*))dlsym(al, "ANativeWindow_getFormat") : nullptr; if (gw && gh && gf) Logger::info(str::format("ANW ", gw(nativeWin), "x", gh(nativeWin), " fmt=", gf(nativeWin))); }'
+ws = ws.replace(k, k + anw, 1)
+open(wp, 'w').write(ws)
+print('diag patched')

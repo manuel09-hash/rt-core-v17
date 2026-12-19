@@ -26,6 +26,7 @@ public class ArkhamActivity extends SDLActivity {
         } catch (Exception ignored) {
         }
         super.onCreate(savedInstanceState);
+        if (mSurface != null) mSurface.getHolder().setFormat(android.graphics.PixelFormat.OPAQUE);
     }
 
     @Override
