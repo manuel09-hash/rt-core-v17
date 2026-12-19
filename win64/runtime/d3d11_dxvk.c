@@ -254,7 +254,7 @@ static int call_known_function(CPU *c, uint64_t target) {
     } else if (function->shim == T_ID3D11DeviceContext_RSSetViewports) {
         uint32_t n = (uint32_t)c->rdx; const float *vp = (const float *)c->r8;
         static uint32_t vp_log = 0;
-        if (vp_log < 8) { vp_log++; rt_log("[d3d11] RSSetVP ctx=%p n=%u rect=(%.0f,%.0f %.0fx%.0f)", (void*)c->rcx, n, (n && vp)?vp[0]:0.f, (n && *(vp+1):0.f, (n && vp)?vp[2]:0.f, (n && vp)?vp[3]:0.f); }
+        if (vp_log < 8) { vp_log++; rt_log("[d3d11] RSSetVP ctx=%p n=%u rect=(%.0f,%.0f %.0fx%.0f)", (void*)c->rcx, n, (n && vp)?*vp:0.f, (n && vp)?*(vp+1):0.f, (n && vp)?*(vp+2):0.f, (n && vp)?*(vp+3):0.f); }
         function->shim(c, target);
     } else if (function->shim == T_ID3D11DeviceContext_ExecuteCommandList) {
         __sync_fetch_and_add(&g_exec_cl, 1);
