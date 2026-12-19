@@ -120,7 +120,7 @@ jobs:
           gh run download "$DXVK_RUN" -n dxvk-android-arm64 -D /tmp/dxvk
           python3 win64/tools/gen_d3d11.py /tmp/dxvk/include/native/directx /tmp/dxvk/include/d3d11_thunks.h
           ls -lh /tmp/dxvk/include/d3d11_thunks.h
-          python3 -c 'p="win64/runtime/d3d11_thunks.h"; s=open(p).read(); old="static void T_ID3D11Device_CreateTexture2D("; assert old in s; s=s.replace(old, "static void T_ID3D11Device_CreateTexture2D(CPU *c, uint64_t target);static void T_ID3D11Device_CreateTexture2D_raw(", 1); open(p,"w").write(s)'
+          python3 -c 'p="/tmp/dxvk/include/d3d11_thunks.h"; s=open(p).read(); old="static void T_ID3D11Device_CreateTexture2D("; assert old in s; s=s.replace(old, "static void T_ID3D11Device_CreateTexture2D(CPU *c, uint64_t target);static void T_ID3D11Device_CreateTexture2D_raw(", 1); open(p,"w").write(s)'
 
       - name: Compile Runtime + SDL3 Host
         run: |
