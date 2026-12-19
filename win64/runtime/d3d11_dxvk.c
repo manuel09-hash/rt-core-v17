@@ -460,7 +460,8 @@ void I_dxgi_dll_CreateDXGIFactory2(CPU *c) {
 uint64_t rt_wait_nonzero64(uint64_t addr) {
     uint64_t v = ({ uint64_t _v; __builtin_memcpy(&_v, (const void *)(uintptr_t)addr, 8); __atomic_thread_fence(__ATOMIC_ACQUIRE); _v; });
     if (v) return v;
-    rt_log("[wait] tid=%u waiting for device at 0x%llx", rt_thread_id(), (unsigned long long)addr);
+    while (!g_d3d_init_done) usleep(1000);
+            rt_log("[wait] tid=%u waiting for device at 0x%llx", rt_thread_id(), (unsigned long long)addr);
     for (int i = 0; i < 120000; i++) {
         usleep(1000);
         v = ({ uint64_t _v; __builtin_memcpy(&_v, (const void *)(uintptr_t)addr, 8); __atomic_thread_fence(__ATOMIC_ACQUIRE); _v; });
@@ -484,6 +485,7 @@ static inline uint64_t rt_rd64_u(uint64_t addr) {
 static inline void rt_wr64_u(uint64_t addr, uint64_t v) {
     __builtin_memcpy((void *)(uintptr_t)addr, &v, 8);
 }
+static volatile int g_d3d_init_done = 0;
 void rt_ensure_d3d_device(CPU *c, uint64_t rhi) {
     static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
     if (!rhi || rt_rd64_u(rhi + 0x2c)) return;
@@ -496,6 +498,7 @@ void rt_ensure_d3d_device(CPU *c, uint64_t rhi) {
         rt_wr64_u(c->rsp, 0x14108d7a0ull);
         rt_in_dev_guard = 1; F_14109ec20(c); rt_in_dev_guard = 0;
         *c = saved;
+                g_d3d_init_done = 1;
         rt_log("[guard] InitD3DDevice done, device=0x%llx", (unsigned long long)rt_rd64_u(rhi + 0x2c));
         g_wd_render_cpu = c;
         { static int wd_started = 0; if (!wd_started) { wd_started = 1; pthread_t t; extern void *rt_hang_watchdog(void *); if (pthread_create(&t, NULL, rt_hang_watchdog, NULL) == 0) pthread_detach(t); } }
