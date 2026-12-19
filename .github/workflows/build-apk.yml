@@ -74,6 +74,7 @@ jobs:
                       </intent-filter>
                   </activity>
                   <activity android:name=".ArkhamActivity"
+            android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
                       android:exported="false"
                       android:screenOrientation="sensorLandscape"
                       android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|navigation|uiMode" />

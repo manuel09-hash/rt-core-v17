@@ -213,6 +213,13 @@ static void bridge_adopt_by_iid(const GUID *iid, void **object);
 static void T_IDXGISwapChain_Present(CPU *c, uint64_t target);
 static void T_ID3D11DeviceContext_DrawIndexed(CPU *c, uint64_t target);
 static void T_ID3D11DeviceContext_Draw(CPU *c, uint64_t target);
+static void T_ID3D11Device_CreateVertexShader(CPU *c, uint64_t target);
+static void T_ID3D11Device_CreatePixelShader(CPU *c, uint64_t target);
+static void T_ID3D11DeviceContext_OMSetRenderTargets(CPU *c, uint64_t target);
+static void T_ID3D11DeviceContext_RSSetViewports(CPU *c, uint64_t target);
+static void T_ID3D11DeviceContext_ExecuteCommandList(CPU *c, uint64_t target);
+static volatile uint32_t g_d3d_diag_logged = 0;
+static volatile uint32_t g_vs_ok = 0, g_vs_fail = 0, g_ps_ok = 0, g_ps_fail = 0, g_exec_cl = 0;
 static volatile uint32_t g_frame_draws = 0;
 
 static int call_known_function(CPU *c, uint64_t target) {
@@ -221,6 +228,8 @@ static int call_known_function(CPU *c, uint64_t target) {
         return 0;
     if (function->shim == T_ID3D11DeviceContext_DrawIndexed || function->shim == T_ID3D11DeviceContext_Draw) {
         __sync_fetch_and_add(&g_frame_draws, 1);
+        static uint32_t dr_log = 0;
+        if (dr_log < 8) { dr_log++; rt_log("[d3d11] DRAW ctx=%p count=%u start=%u base=%d (vs=%u/%u ps=%u/%u cl=%u)", (void*)c->rcx, (unsigned)(uint32_t)c->rdx, (unsigned)(uint32_t)c->r8, (int)(int32_t)c->r9, g_vs_ok, g_vs_fail, g_ps_ok, g_ps_fail, g_exec_cl); }
         function->shim(c, target);
     } else if (function->shim == T_IDXGISwapChain_Present) {
         static uint32_t pres_cnt = 0;
@@ -230,6 +239,26 @@ static int call_known_function(CPU *c, uint64_t target) {
         uint32_t draws = __sync_lock_test_and_set(&g_frame_draws, 0);
         if (pres_cnt <= 10 || (pres_cnt % 60) == 0)
             rt_log("[dxgi] Present #%u (sync=%u flags=0x%x draws=%u) -> hr=0x%08x", pres_cnt, si, fl, draws, (unsigned)(uint32_t)c->rax);
+    } else if (function->shim == T_ID3D11Device_CreateVertexShader) {
+        function->shim(c, target);
+        if ((int32_t)c->rax >= 0) __sync_fetch_and_add(&g_vs_ok, 1);
+        else { uint32_t f = __sync_fetch_and_add(&g_vs_fail, 1); if (f < 5) rt_log("[d3d11] CreateVertexShader FAIL hr=0x%08x", (unsigned)(uint32_t)c->rax); }
+    } else if (function->shim == T_ID3D11Device_CreatePixelShader) {
+        function->shim(c, target);
+        if ((int32_t)c->rax >= 0) __sync_fetch_and_add(&g_ps_ok, 1);
+        else { uint32_t f = __sync_fetch_and_add(&g_ps_fail, 1); if (f < 5) rt_log("[d3d11] CreatePixelShader FAIL hr=0x%08x", (unsigned)(uint32_t)c->rax); }
+    } else if (function->shim == T_ID3D11DeviceContext_OMSetRenderTargets) {
+        uint32_t n = (uint32_t)c->rdx; void **rtvs = (void **)c->r8; void *dsv = (void *)c->r9;
+        if (g_d3d_diag_logged < 8) { __sync_fetch_and_add(&g_d3d_diag_logged, 1); rt_log("[d3d11] OMSetRT ctx=%p n=%u rtv0=%p dsv=%p", (void*)c->rcx, n, (n && rtvs) ? rtvs[0] : NULL, dsv); }
+        function->shim(c, target);
+    } else if (function->shim == T_ID3D11DeviceContext_RSSetViewports) {
+        uint32_t n = (uint32_t)c->rdx; const float *vp = (const float *)c->r8;
+        static uint32_t vp_log = 0;
+        if (vp_log < 8) { vp_log++; rt_log("[d3d11] RSSetVP ctx=%p n=%u rect=(%.0f,%.0f %.0fx%.0f)", (void*)c->rcx, n, (n && vp)?vp[0]:0.f, (n && vp)?vp <inline-citation-chip>1</inline-citation-chip>:0.f, (n && vp)?vp[2]:0.f, (n && vp)?vp[3]:0.f); }
+        function->shim(c, target);
+    } else if (function->shim == T_ID3D11DeviceContext_ExecuteCommandList) {
+        __sync_fetch_and_add(&g_exec_cl, 1);
+        function->shim(c, target);
     } else {
         function->shim(c, target);
     }
