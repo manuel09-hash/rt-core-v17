@@ -1702,3 +1702,20 @@ void I_msvcr100_dll__vsnwprintf_s(CPU *c) {
     RET((uint64_t)put_snprintf_s(1, A0, A1, A2, text, length));
     free(text);
 }
+void I_msvcr100_dll_vsprintf_s(CPU *c) {
+    size_t length;
+    void *text = ucrt_format(0, 0, PTR(A2), A3, &length);
+    RET((uint64_t)put_snprintf_s(0, A0, A1, (uint64_t)-1, text, length));
+    free(text);
+}
+void I_msvcr100_dll_sprintf(CPU *c) {
+    uint64_t va_slots[12];
+    va_slots[0] = A2; va_slots <inline-citation-chip>1</inline-citation-chip> = A3;
+    for (int i = 2; i < 12; i++) va_slots[i] = AN(i + 2);
+    size_t length;
+    void *text = ucrt_format(0, 0, PTR(A1), (uint64_t)(uintptr_t)va_slots, &length);
+    if (A0) { memcpy(PTR(A0), text, length); ((char *)PTR(A0))[length] = 0; }
+    free(text);
+    RET(length);
+}
+

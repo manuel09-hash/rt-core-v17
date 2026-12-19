@@ -1476,7 +1476,7 @@ static const char *known_dlls[] = { "kernel32",  "kernelbase", "ntdll",     "use
                                     "dbghelp",   "uxtheme",    "dwmapi",    "imm32",       "setupapi",
                                     "ws2_32",    "wsock32",    "winhttp",   "iphlpapi",    "steam_api64",
                                     "bink2w64",  "version",    "powrprof",  "combase",     "cchromaeditorlibrary",
-                                    "pdh",       "security",   "secur32",   "sspicli",     "mmdevapi", "dxgi", "d3d11",
+                                    "pdh",       "security",   "secur32",   "sspicli",     "mmdevapi", "dxgi", "d3d11", "gfsdk_debrisrelease_x64",
                                     NULL };
 static void dll_base(const char *name, char *out, size_t size) {
     // "C:\x\KERNEL32.DLL" -> "kernel32"; api-ms-win-core-* -> kernel32
@@ -1701,6 +1701,10 @@ void I_kernel32_dll_GetProcAddress(CPU *c) {
         snprintf(c_name, sizeof c_name, "kernel32");
     snprintf(sym, sizeof sym, "I_%s_dll_%s", c_name, export_name);
     void *address = dlsym(RTLD_DEFAULT, sym);
+    if (!address && !strncmp(c_name, "gfsdk_", 6)) {
+        RET(rt_host_fn(chroma_stub, "GFSDK!*"));
+        return;
+    }
     if (!address && !strcmp(c_name, "cchromaeditorlibrary")) {
         RET(rt_host_fn(chroma_stub, "CChromaEditorLibrary.dll!*"));
         return;
