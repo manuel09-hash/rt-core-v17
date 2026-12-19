@@ -36,3 +36,29 @@ ps = ps.replace(a1, a1 + ' if (m_acquireStatus == VK_SUBOPTIMAL_KHR) m_acquireSt
 ps = ps.replace(a2, a2 + ' if (status == VK_SUBOPTIMAL_KHR) status = VK_SUCCESS;')
 open(pp, 'w').write(ps)
 print('Patched src/dxvk/dxvk_presenter.cpp (4 sites)')
+
+# Create Android VkSurfaceKHR directly via DXVK/Turnip loader (bypass SDL system libvulkan)
+wp = 'src/wsi/sdl3/wsi_window_sdl3.cpp'
+ws = open(wp).read()
+old = 'return SDL_Vulkan_CreateSurface(window, instance, nullptr, pSurface)'
+assert old in ws, 'SDL_Vulkan_CreateSurface anchor not found'
+new = (
+    '#ifdef __ANDROID__' + chr(10) +
+    '    void* nativeWin = SDL_GetPointerProperty(SDL_GetWindowProperties(window), "SDL.window.android.window", nullptr);' + chr(10) +
+    '    if (nativeWin && pfnVkGetInstanceProcAddr) {' + chr(10) +
+    '      typedef struct { VkStructureType sType; const void* pNext; uint32_t flags; void* window; } VkAndroidSurfCI;' + chr(10) +
+    '      typedef VkResult (VKAPI_PTR *PFN_vkCreateAndroidSurf)(VkInstance, const VkAndroidSurfCI*, const VkAllocationCallbacks*, VkSurfaceKHR*);' + chr(10) +
+    '      auto pfnCreate = reinterpret_cast<PFN_vkCreateAndroidSurf>(pfnVkGetInstanceProcAddr(instance, "vkCreateAndroidSurfaceKHR"));' + chr(10) +
+    '      if (pfnCreate) {' + chr(10) +
+    '        VkAndroidSurfCI ci = {}; ci.sType = (VkStructureType)1000008000; ci.window = nativeWin;' + chr(10) +
+    '        VkResult vr = pfnCreate(instance, &ci, nullptr, pSurface);' + chr(10) +
+    '        Logger::info(str::format("SDL3 WSI: direct vkCreateAndroidSurfaceKHR -> ", int(vr)));' + chr(10) +
+    '        return vr;' + chr(10) +
+    '      }' + chr(10) +
+    '    }' + chr(10) +
+    '#endif' + chr(10) +
+    '    return SDL_Vulkan_CreateSurface(window, instance, nullptr, pSurface)'
+)
+ws = ws.replace(old, new, 1)
+open(wp, 'w').write(ws)
+print('Patched src/wsi/sdl3/wsi_window_sdl3.cpp')
