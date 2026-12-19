@@ -1,3 +1,4 @@
+#include <stdint.h>
 volatile uint64_t g_arkham_present_frames = 0;
 // d3d11.dll and dxgi.dll on DXMT, a Direct3D 11 implementation for Metal built as native libraries (dxmt/dxmt.mk),
 // for a game that imports them (D3D11_BACKEND = dxmt in its Makefile).
