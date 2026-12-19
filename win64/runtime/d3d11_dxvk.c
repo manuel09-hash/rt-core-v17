@@ -430,12 +430,16 @@ static void create_factory(CPU *c, CreateFactoryFunction create) {
 }
 
 // HRESULT CreateDXGIFactory(interface ID, factory out)
+static CPU *g_wd_main_cpu = NULL;
+static CPU *g_wd_render_cpu = NULL;
 void I_dxgi_dll_CreateDXGIFactory(CPU *c) {
+    if (!g_wd_main_cpu) g_wd_main_cpu = c;
     pthread_once(&libraries_once, open_libraries);
     create_factory(c, host_create_factory);
 }
 
 void I_dxgi_dll_CreateDXGIFactory1(CPU *c) {
+    if (!g_wd_main_cpu) g_wd_main_cpu = c;
     pthread_once(&libraries_once, open_libraries);
     create_factory(c, host_create_factory1);
 }
@@ -493,6 +497,8 @@ void rt_ensure_d3d_device(CPU *c, uint64_t rhi) {
         rt_in_dev_guard = 1; F_14109ec20(c); rt_in_dev_guard = 0;
         *c = saved;
         rt_log("[guard] InitD3DDevice done, device=0x%llx", (unsigned long long)rt_rd64_u(rhi + 0x2c));
+        g_wd_render_cpu = c;
+        { static int wd_started = 0; if (!wd_started) { wd_started = 1; pthread_t t; extern void *rt_hang_watchdog(void *); if (pthread_create(&t, NULL, rt_hang_watchdog, NULL) == 0) pthread_detach(t); } }
     }
     pthread_mutex_unlock(&mu);
 }
@@ -547,4 +553,16 @@ void I_gfsdk_godrayslib_x64_dll__GFSDK_GodraysLib_CloseDX__YA_AW4GFSDK_GodraysLi
 
 void I_gfsdk_godrayslib_x64_dll__GFSDK_GodraysLib_RenderVolume__YA_AW4GFSDK_GodraysLib_Status__QEIAUGFSDK_GodraysLib_Ctx__QEIAUID3D11DeviceContext__PEBUGFSDK_GodraysLib_ShadowMapDesc__PEAUID3D11ShaderResourceView__PEBUGFSDK_GodraysLib_CookieDesc__3PEBUGFSDK_GodraysLib_DepthBufferDesc__3PEBUGFSDK_GodraysLib_LightDesc__PEBUGFSDK_GodraysLib_ViewerDesc__PEBUGFSDK_GodraysLib_AirlightDesc__MMW4GFSDK_GodraysLib_Technique__W4GFSDK_GodraysLib_BufferSize___NIIPEAUID3D11BlendState___Z(CPU *c) {
     RET(0);
+}
+
+void *rt_hang_watchdog(void *arg) {
+    (void)arg;
+    for (int i = 1; i <= 6; i++) {
+        sleep(5);
+        uint64_t mfn = g_wd_main_cpu ? g_wd_main_cpu->fn : 0;
+        uint64_t rfn = g_wd_render_cpu ? g_wd_render_cpu->fn : 0;
+        rt_log("[watchdog +%ds] GameThread fn=0x%llx | RenderThread fn=0x%llx",
+               i * 5, (unsigned long long)mfn, (unsigned long long)rfn);
+    }
+    return NULL;
 }
