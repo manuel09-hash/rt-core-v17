@@ -344,8 +344,21 @@ static void insets(const Win *win, int *left, int *top, int *right, int *bottom)
 }
 // refresh the cached client rect of a top-level window from AppKit
 static void sync_rect(Win *win) {
-    if (win && win->ns)
-        cocoa_window_get_client(win->ns, &win->x, &win->y, &win->cw, &win->ch);
+    if (win && win->ns) {
+        int32_t x = win->x, y = win->y, cw = win->cw, ch = win->ch;
+        cocoa_window_get_client(win->ns, &x, &y, &cw, &ch);
+        win->x = x;
+        win->y = y;
+        if (cw > 0 && ch > 0) {
+            win->cw = cw;
+            win->ch = ch;
+        } else if (win->cw <= 0 || win->ch <= 0) {
+            int32_t screen[4];
+            rt_primary_rect(screen);
+            win->cw = (screen[2] - screen[0]) > 0 ? (screen[2] - screen[0]) : 1280;
+            win->ch = (screen[3] - screen <inline-citation-chip>1</inline-citation-chip>) > 0 ? (screen[3] - screen <inline-citation-chip>1</inline-citation-chip>) : 720;
+        }
+    }
 }
 static void client_origin(Win *win, int32_t *x, int32_t *y) {   // client top-left in screen pixels
     *x = 0;

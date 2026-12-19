@@ -256,3 +256,8 @@ void I_user32_dll_GetCursorInfo(CPU *c) {
     if (pci) { memset(pci + 4, 0, 20); *(uint32_t *)(pci + 4) = 1; }
     RET(1);
 }
+
+#include <ctype.h>
+void I_msvcr100_dll_isdigit(CPU *c)  { RET(isdigit((unsigned char)A0) ? 1 : 0); }
+void I_msvcr100_dll_isxdigit(CPU *c) { RET(isxdigit((unsigned char)A0) ? 1 : 0); }
+void I_msvcr100_dll_printf(CPU *c)   { RET(0); }
