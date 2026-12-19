@@ -430,6 +430,7 @@ static void create_factory(CPU *c, CreateFactoryFunction create) {
 }
 
 // HRESULT CreateDXGIFactory(interface ID, factory out)
+static volatile int g_d3d_init_done = 0;
 static CPU *g_wd_main_cpu = NULL;
 static CPU *g_wd_render_cpu = NULL;
 void I_dxgi_dll_CreateDXGIFactory(CPU *c) {
@@ -485,7 +486,6 @@ static inline uint64_t rt_rd64_u(uint64_t addr) {
 static inline void rt_wr64_u(uint64_t addr, uint64_t v) {
     __builtin_memcpy((void *)(uintptr_t)addr, &v, 8);
 }
-static volatile int g_d3d_init_done = 0;
 void rt_ensure_d3d_device(CPU *c, uint64_t rhi) {
     static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
     if (!rhi || rt_rd64_u(rhi + 0x2c)) return;
