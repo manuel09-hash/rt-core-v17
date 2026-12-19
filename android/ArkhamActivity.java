@@ -12,7 +12,7 @@ public class ArkhamActivity extends SDLActivity {
             String hookDir = getApplicationInfo().nativeLibraryDir + "/";
             Os.setenv("ARKHAM_VK_HOOK_DIR", hookDir, true);
             Os.setenv("FD_DEV_FEATURES", "enable_tp_ubwc_flag_hint=1", true);
-            Os.setenv("DXVK_HUD", "fps,devinfo,drawcalls", true);
+            Os.setenv("DXVK_HUD", "fps,devinfo,drawcalls,pipelines,scale=2", true);
             Intent it = getIntent();
             String drvDir = it != null ? it.getStringExtra("driver_dir") : null;
             String drvName = it != null ? it.getStringExtra("driver_name") : null;

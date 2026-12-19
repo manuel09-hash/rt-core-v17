@@ -218,6 +218,8 @@ static void T_ID3D11Device_CreatePixelShader(CPU *c, uint64_t target);
 static void T_ID3D11DeviceContext_OMSetRenderTargets(CPU *c, uint64_t target);
 static void T_ID3D11DeviceContext_RSSetViewports(CPU *c, uint64_t target);
 static void T_ID3D11DeviceContext_ExecuteCommandList(CPU *c, uint64_t target);
+static void T_ID3D11DeviceContext_VSSetShader(CPU *c, uint64_t target);
+static void T_ID3D11DeviceContext_PSSetShader(CPU *c, uint64_t target);
 static volatile uint32_t g_d3d_diag_logged = 0;
 static volatile uint32_t g_vs_ok = 0, g_vs_fail = 0, g_ps_ok = 0, g_ps_fail = 0, g_exec_cl = 0;
 static volatile uint32_t g_frame_draws = 0;
@@ -245,7 +247,10 @@ static int call_known_function(CPU *c, uint64_t target) {
         else { uint32_t f = __sync_fetch_and_add(&g_vs_fail, 1); if (f < 5) rt_log("[d3d11] CreateVertexShader FAIL hr=0x%08x", (unsigned)(uint32_t)c->rax); }
     } else if (function->shim == T_ID3D11Device_CreatePixelShader) {
         function->shim(c, target);
-        if ((int32_t)c->rax >= 0) __sync_fetch_and_add(&g_ps_ok, 1);
+        if ((int32_t)c->rax >= 0) {
+            uint32_t n = __sync_fetch_and_add(&g_ps_ok, 1);
+            if (n < 3) { const char *b = (const char *)c->rdx; rt_log("[d3d11] PS#%u name=%s len=%zu magic=%.4s", n, function->name, (size_t)c->r8, b ? b : "NULL"); }
+        }
         else { uint32_t f = __sync_fetch_and_add(&g_ps_fail, 1); if (f < 5) rt_log("[d3d11] CreatePixelShader FAIL hr=0x%08x", (unsigned)(uint32_t)c->rax); }
     } else if (function->shim == T_ID3D11DeviceContext_OMSetRenderTargets) {
         uint32_t n = (uint32_t)c->rdx; void **rtvs = (void **)c->r8; void *dsv = (void *)c->r9;
@@ -255,6 +260,14 @@ static int call_known_function(CPU *c, uint64_t target) {
         uint32_t n = (uint32_t)c->rdx; const float *vp = (const float *)c->r8;
         static uint32_t vp_log = 0;
         if (vp_log < 8) { vp_log++; rt_log("[d3d11] RSSetVP ctx=%p n=%u rect=(%.0f,%.0f %.0fx%.0f)", (void*)c->rcx, n, (n && vp)?*vp:0.f, (n && vp)?*(vp+1):0.f, (n && vp)?*(vp+2):0.f, (n && vp)?*(vp+3):0.f); }
+        function->shim(c, target);
+    } else if (function->shim == T_ID3D11DeviceContext_VSSetShader) {
+        static uint32_t vs_set = 0;
+        if (vs_set < 8) { vs_set++; rt_log("[d3d11] VSSetShader ctx=%p vs=%p", (void*)c->rcx, (void*)c->rdx); }
+        function->shim(c, target);
+    } else if (function->shim == T_ID3D11DeviceContext_PSSetShader) {
+        static uint32_t ps_set = 0;
+        if (ps_set < 8) { ps_set++; rt_log("[d3d11] PSSetShader ctx=%p ps=%p", (void*)c->rcx, (void*)c->rdx); }
         function->shim(c, target);
     } else if (function->shim == T_ID3D11DeviceContext_ExecuteCommandList) {
         __sync_fetch_and_add(&g_exec_cl, 1);
