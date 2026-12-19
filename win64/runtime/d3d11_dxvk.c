@@ -454,12 +454,12 @@ void I_dxgi_dll_CreateDXGIFactory2(CPU *c) {
 }
 
 uint64_t rt_wait_nonzero64(uint64_t addr) {
-    uint64_t v = __atomic_load_n((uint64_t *)(uintptr_t)addr, __ATOMIC_ACQUIRE);
+    uint64_t v = ({ uint64_t _v; __builtin_memcpy(&_v, (const void *)(uintptr_t)addr, 8); __atomic_thread_fence(__ATOMIC_ACQUIRE); _v; });
     if (v) return v;
     rt_log("[wait] tid=%u waiting for device at 0x%llx", rt_thread_id(), (unsigned long long)addr);
     for (int i = 0; i < 120000; i++) {
         usleep(1000);
-        v = __atomic_load_n((uint64_t *)(uintptr_t)addr, __ATOMIC_ACQUIRE);
+        v = ({ uint64_t _v; __builtin_memcpy(&_v, (const void *)(uintptr_t)addr, 8); __atomic_thread_fence(__ATOMIC_ACQUIRE); _v; });
         if (v) {
             rt_log("[wait] tid=%u device ready after %d ms (dev=0x%llx)", rt_thread_id(), i, (unsigned long long)v);
             return v;
