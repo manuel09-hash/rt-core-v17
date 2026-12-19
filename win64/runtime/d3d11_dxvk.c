@@ -1,3 +1,4 @@
+volatile uint64_t g_arkham_present_frames = 0;
 // d3d11.dll and dxgi.dll on DXMT, a Direct3D 11 implementation for Metal built as native libraries (dxmt/dxmt.mk),
 // for a game that imports them (D3D11_BACKEND = dxmt in its Makefile).
 //
@@ -240,6 +241,7 @@ static int call_known_function(CPU *c, uint64_t target) {
         pres_cnt++;
         uint32_t draws = __sync_lock_test_and_set(&g_frame_draws, 0);
         if (pres_cnt <= 10 || (pres_cnt % 60) == 0)
+    __atomic_fetch_add(&g_arkham_present_frames, 1, __ATOMIC_RELAXED);
             rt_log("[dxgi] Present #%u (sync=%u flags=0x%x draws=%u) -> hr=0x%08x", pres_cnt, si, fl, draws, (unsigned)(uint32_t)c->rax);
     } else if (function->shim == T_ID3D11Device_CreateVertexShader) {
         function->shim(c, target);
