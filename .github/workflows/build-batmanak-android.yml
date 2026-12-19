@@ -98,12 +98,23 @@ jobs:
           assert old in s, "F_14108f090 not found"
           s = s.replace(old, new, 1)
           old2 = "void F_14108ef20(CPU *c) {"
-          new2 = "void F_14108ef20(CPU *c) { if (!c->rdx) { c->rsp += 8; return; }"
+          new2 = "void F_14108ef20(CPU *c) { if (!c->r8) { wr64(c->rdx, 0); c->rax = c->rdx; c->rsp += 8; return; }"
           if old2 in s: s = s.replace(old2, new2, 1)
           open(p, "w").write(s)
           print("✅ Guarded F_14108f090 against NULL ViewportRHI")
           PYEOF
           "$CC" -O1 -fPIC -c -DHOST_SDL3 -D__ANDROID__ -fno-strict-aliasing -fwrapv -Wno-everything -Iwin64/runtime -I. -Iak_src ak_src/code_0199.c -o build_ak/code_0199.o
+          python3 - << 'PYEOF2'
+          p = "ak_src/code_0149.c"
+          s = open(p).read()
+          old = "void F_140c20450(CPU *c) {"
+          new = "void F_140c20450(CPU *c) { extern void rt_log(const char *, ...); rt_log(\"[trace] UpdateViewportRHI bDest=%u %ux%u\n\", (unsigned)c->rdx, (unsigned)c->r8, (unsigned)c->r9); if ((uint32_t)c->r8 == 0 || (uint32_t)c->r9 == 0) { c->rdx = 0; c->r8 = 1360; c->r9 = 612; }"
+          assert old in s, "F_140c20450 not found"
+          s = s.replace(old, new, 1)
+          open(p, "w").write(s)
+          print("✅ Patched F_140c20450 in code_0149.c")
+          PYEOF2
+          "$CC" -O1 -fPIC -c -DHOST_SDL3 -D__ANDROID__ -fno-strict-aliasing -fwrapv -Wno-everything -Iwin64/runtime -I. -Iak_src ak_src/code_0149.c -o build_ak/code_0149.o
 
       - name: Cache Compiled PhysX/APEX Objects
         id: cache-physx
