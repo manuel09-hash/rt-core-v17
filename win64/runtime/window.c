@@ -1049,7 +1049,7 @@ void I_user32_dll_DestroyWindow(CPU *c) {
 void win_relayout(void) {
     for (int i = 0; i < MAX_WINDOWS; i++) {
         Win *win = wins[i];
-        if (win && win->ns && toplevel(win))
+        if (win && win->ns && toplevel(win)) { if (win->cw <= 0 || win->ch <= 0) { win->cw = 1360; win->ch = 612; } cocoa_window_set_client(win->ns, win->x, win->y, win->cw, win->ch); continue; } if (0)
             cocoa_window_set_client(win->ns, win->x, win->y, win->cw, win->ch);
     }
 }
