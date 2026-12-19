@@ -470,6 +470,7 @@ uint64_t rt_wait_nonzero64(uint64_t addr) {
 }
 
 /* ---- D3D device guard ---- */
+__thread int rt_in_dev_guard;
 extern void F_14109ec20(CPU *c);
 static inline uint64_t rt_rd64_u(uint64_t addr) {
     uint64_t v;
@@ -489,9 +490,23 @@ void rt_ensure_d3d_device(CPU *c, uint64_t rhi) {
         c->rcx = rhi;
         c->rsp -= 0x28;
         rt_wr64_u(c->rsp, 0x14108d7a0ull);
-        F_14109ec20(c);
+        rt_in_dev_guard = 1; F_14109ec20(c); rt_in_dev_guard = 0;
         *c = saved;
         rt_log("[guard] InitD3DDevice done, device=0x%llx", (unsigned long long)rt_rd64_u(rhi + 0x2c));
     }
     pthread_mutex_unlock(&mu);
+}
+
+/* FSuspendRenderingThread ctor bypass while rt_ensure_d3d_device runs on RenderingThread */
+int rt_suspend_bypass(CPU *c) {
+    if (!rt_in_dev_guard) return 0;
+    uint64_t o = c->rcx;
+    uint32_t g_thr = 0, zero = 0, rdx32 = (uint32_t)c->rdx;
+    __builtin_memcpy(&g_thr, (const void *)(uintptr_t)0x1431d652cull, 4);
+    __builtin_memcpy((void *)(uintptr_t)(o + 0), &g_thr, 4);
+    __builtin_memcpy((void *)(uintptr_t)(o + 4), &zero, 4);
+    __builtin_memcpy((void *)(uintptr_t)(o + 8), &rdx32, 4);
+    c->rax = o;
+    c->rsp += 8;
+    return 1;
 }
