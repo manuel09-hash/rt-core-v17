@@ -100,7 +100,7 @@ jobs:
           open(p, "w").write(s)
           print("✅ Guarded F_14108f090 against NULL ViewportRHI")
           PYEOF
-          p = "/tmp/ak_src/code_0199.c"
+          "$CC" -O1 -fPIC -c -DHOST_SDL3 -D__ANDROID__ -fno-strict-aliasing -fwrapv -Wno-everything -Iwin64/runtime -I. -Iak_src ak_src/code_0199.c -o build_ak/code_0199.o
 
       - name: Cache Compiled PhysX/APEX Objects
         id: cache-physx
