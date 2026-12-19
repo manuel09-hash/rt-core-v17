@@ -91,7 +91,7 @@ jobs:
 
 
           python3 - << 'PYEOF'
-          p = "/tmp/ak_src/code_0199.c"
+          p = "ak_src/code_0199.c"
           s = open(p).read()
           old = "void F_14108f090(CPU *c) {"
           new = "void F_14108f090(CPU *c) { if (!c->r8) { c->rsp += 8; return; }"
@@ -100,7 +100,7 @@ jobs:
           open(p, "w").write(s)
           print("✅ Guarded F_14108f090 against NULL ViewportRHI")
           PYEOF
-          $CC $CFLAGS -c /tmp/ak_src/code_0199.c -o /tmp/ak_obj/code_0199.o
+          p = "/tmp/ak_src/code_0199.c"
 
       - name: Cache Compiled PhysX/APEX Objects
         id: cache-physx
