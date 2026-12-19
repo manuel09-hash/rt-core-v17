@@ -54,6 +54,26 @@ jobs:
           find ak_src -name '*.c' | sort | xargs -P $(nproc) -I{} sh -c 'f="$1"; out="build_ak/$(basename "$f" .c).o"; "$CC" -O1 -fPIC -c -DHOST_SDL3 -D__ANDROID__ -fno-strict-aliasing -fwrapv -Wno-everything -Iwin64/runtime -I. -Iak_src "$f" -o "$out"' _ {}
           echo "=== BATMANAK COMPILE: $(ls build_ak/*.o | wc -l) / $(ls ak_src/*.c | wc -l) ==="
 
+      - name: Hot-Patch & Recompile code_0000.c + code_0200.c
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p ak_src build_ak
+          if [ ! -f ak_src/code_0000.c ]; then
+            gh release download src-batmanak-v1 -p batmanak-src.tar.gz -D /tmp
+            tar -xzf /tmp/batmanak-src.tar.gz -C ak_src
+            rm -f /tmp/batmanak-src.tar.gz
+          fi
+          sed -i '/^void F_14109ec20(CPU \*c) {/,/c->fn = 0x14109ec20ull;/ s|c->fn = 0x14109ec20ull;|c->fn = 0x14109ec20ull; { extern void rt_log(const char *, ...); extern uint32_t rt_thread_id(void); rt_log("[trace] InitD3DDevice enter tid=%u", rt_thread_id()); }|' ak_src/code_0200.c
+          sed -i '/^void F_14000b870(CPU \*c) {/,/^}/ s|R_rbp = (uint64_t)(rd64((uint64_t)(R_rbp + 0x2cull)));|{ extern uint64_t rt_wait_nonzero64(uint64_t); R_rbp = rt_wait_nonzero64(R_rbp + 0x2cull); }|' ak_src/code_0000.c
+          grep -q "InitD3DDevice enter" ak_src/code_0200.c
+          grep -q "rt_wait_nonzero64" ak_src/code_0000.c
+          NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          CC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang"
+          "$CC" -O1 -fPIC -c -DHOST_SDL3 -D__ANDROID__ -fno-strict-aliasing -fwrapv -Wno-everything -Iwin64/runtime -I. -Iak_src ak_src/code_0000.c -o build_ak/code_0000.o
+          "$CC" -O1 -fPIC -c -DHOST_SDL3 -D__ANDROID__ -fno-strict-aliasing -fwrapv -Wno-everything -Iwin64/runtime -I. -Iak_src ak_src/code_0200.c -o build_ak/code_0200.o
+          echo "✅ Hot-patched code_0000.o and code_0200.o"
+
       - name: Cache Compiled PhysX/APEX Objects
         id: cache-physx
         uses: actions/cache@v4
