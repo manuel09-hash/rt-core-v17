@@ -364,6 +364,7 @@ static pthread_once_t libraries_once = PTHREAD_ONCE_INIT;
 static void open_libraries(void) {
     setenv("DXVK_WSI_DRIVER", "SDL3", 1);
     setenv("DXVK_LOG_LEVEL", "info", 1);
+    setenv("DXVK_HUD", "fps,devinfo,drawcalls", 1);
     void *dxgi = dlopen("libdxvk_dxgi.so", RTLD_NOW | RTLD_GLOBAL);
     if (!dxgi) rt_log("[d3d11] dlopen libdxvk_dxgi.so failed: %s\n", dlerror());
     void *d3d11 = dlopen("libdxvk_d3d11.so", RTLD_NOW | RTLD_GLOBAL);
