@@ -42,6 +42,19 @@ public class ArkhamActivity extends SDLActivity {
             Os.setenv("ARKHAM_VK_HOOK_DIR", hookDir, true);
             Os.setenv("FD_DEV_FEATURES", "enable_tp_ubwc_flag_hint=1", true);
             Os.unsetenv("DXVK_HUD"); // Replaced by our native Perf HUD
+            String cacheDir = getCacheDir().getAbsolutePath();
+            Os.setenv("DXVK_STATE_CACHE", "1", true);
+            Os.setenv("DXVK_STATE_CACHE_PATH", cacheDir, true);
+            Os.setenv("MESA_SHADER_CACHE_DIR", cacheDir, true);
+            Os.setenv("MESA_SHADER_CACHE_MAX_SIZE", "2G", true);
+            if (BuildConfig.IS_DEBUG_BUILD) {
+                Os.setenv("DXVK_LOG_LEVEL", "info", true);
+                Os.setenv("DXVK_HUD", "fps,devinfo,drawcalls,pipelines,scale=2", true);
+            } else {
+                Os.setenv("DXVK_LOG_LEVEL", "none", true);
+                Os.unsetenv("DXVK_HUD");
+                Os.setenv("TU_DEBUG", "noconform", true);
+            }
             Intent it = getIntent();
             String drvDir = it != null ? it.getStringExtra("driver_dir") : null;
             String drvName = it != null ? it.getStringExtra("driver_name") : null;

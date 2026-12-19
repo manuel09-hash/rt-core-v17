@@ -64,7 +64,7 @@ jobs:
               <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
               <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
               <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
-              <application android:label="Arkham Knight Recomp" android:extractNativeLibs="true" android:largeHeap="true">
+              <application android:label="${appLabel}" android:extractNativeLibs="true" android:largeHeap="true">
                   <activity android:name=".LauncherActivity"
                       android:exported="true"
                       android:configChanges="orientation|screenSize|keyboardHidden">
@@ -74,7 +74,7 @@ jobs:
                       </intent-filter>
                   </activity>
                   <activity android:name=".ArkhamActivity"
-            android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
+                      android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
                       android:exported="false"
                       android:screenOrientation="sensorLandscape"
                       android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|navigation|uiMode" />
@@ -108,11 +108,41 @@ jobs:
               namespace 'com.arkhamrecomp.android'
               compileSdk 36
               defaultConfig {
-                  applicationId 'com.arkhamrecomp.android'
                   minSdk 29
                   targetSdk 36
-                  versionCode 3
-                  versionName '0.1-alpha3'
+                  versionCode Integer.parseInt(System.getenv("GITHUB_RUN_NUMBER") ?: "10")
+                  versionName "0.2-r" + (System.getenv("GITHUB_RUN_NUMBER") ?: "10")
+              }
+              buildFeatures {
+                  buildConfig = true
+              }
+              signingConfigs {
+                  arkham {
+                      storeFile file('../../android/arkham.p12')
+                      storePassword 'arkham123'
+                      keyAlias 'arkham'
+                      keyPassword 'arkham123'
+                  }
+              }
+              buildTypes {
+                  debug {
+                      signingConfig signingConfigs.arkham
+                  }
+              }
+              flavorDimensions = ['mode']
+              productFlavors {
+                  perf {
+                      dimension 'mode'
+                      applicationId 'com.arkhamrecomp.android'
+                      manifestPlaceholders = [appLabel: 'Arkham Knight']
+                      buildConfigField 'boolean', 'IS_DEBUG_BUILD', 'false'
+                  }
+                  dbg {
+                      dimension 'mode'
+                      applicationId 'com.arkhamrecomp.android.debug'
+                      manifestPlaceholders = [appLabel: 'Arkham Knight Debug']
+                      buildConfigField 'boolean', 'IS_DEBUG_BUILD', 'true'
+                  }
               }
               compileOptions {
                   sourceCompatibility JavaVersion.VERSION_17
@@ -124,14 +154,17 @@ jobs:
           }
           GRADLE
 
-      - name: Build Debug APK
+      - name: Build Perf & Debug APKs
         working-directory: android_app
         run: |
-          ./gradlew assembleDebug
-          ls -lh app/build/outputs/apk/debug/app-debug.apk
+          ./gradlew assemblePerfDebug assembleDbgDebug
+          mkdir -p out_apks
+          cp app/build/outputs/apk/perf/debug/app-perf-debug.apk out_apks/ArkhamKnight-Perf.apk
+          cp app/build/outputs/apk/dbg/debug/app-dbg-debug.apk out_apks/ArkhamKnight-Debug.apk
+          ls -lh out_apks/*.apk
 
-      - name: Upload ArkhamKnightRecomp APK
+      - name: Upload Perf & Debug APKs
         uses: actions/upload-artifact@v4
         with:
-          name: ArkhamKnightRecomp-APK
-          path: android_app/app/build/outputs/apk/debug/app-debug.apk
+          name: ArkhamKnightRecomp-APKs
+          path: android_app/out_apks/*.apk

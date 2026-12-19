@@ -241,9 +241,8 @@ static int call_known_function(CPU *c, uint64_t target) {
         function->shim(c, target);
         pres_cnt++;
         uint32_t draws = __sync_lock_test_and_set(&g_frame_draws, 0);
-        if (pres_cnt <= 10 || (pres_cnt % 60) == 0)
-    __atomic_fetch_add(&g_arkham_present_frames, 1, __ATOMIC_RELAXED);
-            rt_log("[dxgi] Present #%u (sync=%u flags=0x%x draws=%u) -> hr=0x%08x", pres_cnt, si, fl, draws, (unsigned)(uint32_t)c->rax);
+        (void)draws; (void)si; (void)fl;
+        __atomic_fetch_add(&g_arkham_present_frames, 1, __ATOMIC_RELAXED);
     } else if (function->shim == T_ID3D11Device_CreateVertexShader) {
         function->shim(c, target);
         if ((int32_t)c->rax >= 0) __sync_fetch_and_add(&g_vs_ok, 1);
@@ -687,12 +686,12 @@ void *rt_hang_watchdog(void *arg) {
 
 void I_nvgsa_x64_dll_GFSDK_GSA_ReleaseSDK(CPU *c) { RET(0); }
 
-void I_nvgsa_x64_dll_GFSDK_GSA_RegisterOption(CPU *c) { RET(0); }
+void I_nvgsa_x64_dll_GFSDK_GSA_RegisterOption(CPU *c) { RET(1); }
 
-void I_nvgsa_x64_dll_GFSDK_GSA_LoadConfigFile(CPU *c) { RET(0); }
+void I_nvgsa_x64_dll_GFSDK_GSA_LoadConfigFile(CPU *c) { RET(1); }
 
-void I_nvgsa_x64_dll_GFSDK_GSA_SaveConfigFile(CPU *c) { RET(0); }
+void I_nvgsa_x64_dll_GFSDK_GSA_SaveConfigFile(CPU *c) { RET(1); }
 
-void I_nvgsa_x64_dll_GFSDK_GSA_SetOptionValue(CPU *c) { RET(0); }
+void I_nvgsa_x64_dll_GFSDK_GSA_SetOptionValue(CPU *c) { RET(1); }
 
-void I_nvgsa_x64_dll_GFSDK_GSA_GetOptionValue(CPU *c) { RET(0); }
+void I_nvgsa_x64_dll_GFSDK_GSA_GetOptionValue(CPU *c) { RET(1); }

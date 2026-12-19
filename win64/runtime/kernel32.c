@@ -1477,6 +1477,7 @@ static const char *known_dlls[] = { "kernel32",  "kernelbase", "ntdll",     "use
                                     "ws2_32",    "wsock32",    "winhttp",   "iphlpapi",    "steam_api64",
                                     "bink2w64",  "version",    "powrprof",  "combase",     "cchromaeditorlibrary",
                                     "pdh",       "security",   "secur32",   "sspicli",     "mmdevapi", "dxgi", "d3d11", "gfsdk_debrisrelease_x64",
+                                    "pdh",       "security",   "secur32",   "sspicli",     "mmdevapi", "dxgi", "d3d11", "gfsdk_debrisextrelease_x64",
                                     NULL };
 static void dll_base(const char *name, char *out, size_t size) {
     // "C:\x\KERNEL32.DLL" -> "kernel32"; api-ms-win-core-* -> kernel32
