@@ -115,6 +115,17 @@ jobs:
           print("✅ Patched F_140c20450 in code_0149.c")
           PYEOF2
           "$CC" -O1 -fPIC -c -DHOST_SDL3 -D__ANDROID__ -fno-strict-aliasing -fwrapv -Wno-everything -Iwin64/runtime -I. -Iak_src ak_src/code_0149.c -o build_ak/code_0149.o
+          python3 - << 'PYEOF3'
+          p = "ak_src/code_0000.c"
+          s = open(p).read()
+          old = "void F_140005080(CPU *c) {"
+          new = "void F_140005080(CPU *c) { c->rsp += 8; return;"
+          assert old in s, "F_140005080 not found"
+          s = s.replace(old, new, 1)
+          open(p, "w").write(s)
+          print("✅ Stubbed F_140005080 (GameWorks PSM) in code_0000.c")
+          PYEOF3
+          "$CC" -O1 -fPIC -c -DHOST_SDL3 -D__ANDROID__ -fno-strict-aliasing -fwrapv -Wno-everything -Iwin64/runtime -I. -Iak_src ak_src/code_0000.c -o build_ak/code_0000.o
 
       - name: Cache Compiled PhysX/APEX Objects
         id: cache-physx
