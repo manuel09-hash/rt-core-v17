@@ -510,3 +510,41 @@ int rt_suspend_bypass(CPU *c) {
     c->rsp += 8;
     return 1;
 }
+
+/* ---- Nvidia GameWorks stubs (PSM + Godrays) ---- */
+static uint64_t gfsdk_psm_vtable[64];
+static uint64_t gfsdk_psm_obj[8];
+static pthread_once_t gfsdk_psm_once = PTHREAD_ONCE_INIT;
+
+static void gfsdk_psm_noop(CPU *c) {
+    RET(0);
+}
+
+static void gfsdk_psm_init(void) {
+    uint64_t fn = rt_host_fn(gfsdk_psm_noop, "GFSDK_PSM::noop");
+    for (int i = 0; i < 64; i++) gfsdk_psm_vtable[i] = fn;
+    gfsdk_psm_obj[0] = (uint64_t)(uintptr_t)gfsdk_psm_vtable;
+}
+
+void I_gfsdk_psm_win64_dll_GFSDK_PSM_Create(CPU *c) {
+    pthread_once(&gfsdk_psm_once, gfsdk_psm_init);
+    if (c->rcx) {
+        uint64_t ptr = (uint64_t)(uintptr_t)gfsdk_psm_obj;
+        __builtin_memcpy((void *)(uintptr_t)c->rcx, &ptr, 8);
+    }
+    rt_log("[gfsdk] GFSDK_PSM_Create(out=0x%llx, ver=0x%llx) -> dummy obj",
+           (unsigned long long)c->rcx, (unsigned long long)c->rdx);
+    RET(0);
+}
+
+void I_gfsdk_godrayslib_x64_dll__GFSDK_GodraysLib_OpenDX__YA_AW4GFSDK_GodraysLib_Status__MQEIAUGFSDK_GodraysLib_Ctx__QEIAUID3D11Device__QEIAUID3D11DeviceContext__PEAUgfsdk_new_delete_t___Z(CPU *c) {
+    RET(0);
+}
+
+void I_gfsdk_godrayslib_x64_dll__GFSDK_GodraysLib_CloseDX__YA_AW4GFSDK_GodraysLib_Status__QEIAUGFSDK_GodraysLib_Ctx___Z(CPU *c) {
+    RET(0);
+}
+
+void I_gfsdk_godrayslib_x64_dll__GFSDK_GodraysLib_RenderVolume__YA_AW4GFSDK_GodraysLib_Status__QEIAUGFSDK_GodraysLib_Ctx__QEIAUID3D11DeviceContext__PEBUGFSDK_GodraysLib_ShadowMapDesc__PEAUID3D11ShaderResourceView__PEBUGFSDK_GodraysLib_CookieDesc__3PEBUGFSDK_GodraysLib_DepthBufferDesc__3PEBUGFSDK_GodraysLib_LightDesc__PEBUGFSDK_GodraysLib_ViewerDesc__PEBUGFSDK_GodraysLib_AirlightDesc__MMW4GFSDK_GodraysLib_Technique__W4GFSDK_GodraysLib_BufferSize___NIIPEAUID3D11BlendState___Z(CPU *c) {
+    RET(0);
+}
