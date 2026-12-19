@@ -261,3 +261,7 @@ void I_user32_dll_GetCursorInfo(CPU *c) {
 void I_msvcr100_dll_isdigit(CPU *c)  { RET(isdigit((unsigned char)A0) ? 1 : 0); }
 void I_msvcr100_dll_isxdigit(CPU *c) { RET(isxdigit((unsigned char)A0) ? 1 : 0); }
 void I_msvcr100_dll_printf(CPU *c)   { RET(0); }
+
+void I_msvcp100_dll__max___numeric_limits__K_std__SA_KXZ(CPU *c) { RET(0xFFFFFFFFFFFFFFFFull); }
+
+void I_winhttp_dll_WinHttpCheckPlatform(CPU *c) { RET(1); }
