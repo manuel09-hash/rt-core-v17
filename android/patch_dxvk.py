@@ -37,14 +37,19 @@ ps = ps.replace(a2, a2 + ' if (status == VK_SUBOPTIMAL_KHR) status = VK_SUCCESS;
 open(pp, 'w').write(ps)
 print('Patched src/dxvk/dxvk_presenter.cpp (4 sites)')
 
-# Create Android VkSurfaceKHR directly via DXVK/Turnip loader (bypass SDL system libvulkan)
+# Create Android VkSurfaceKHR directly via DXVK/Turnip loader (dlsym SDL3 to avoid link dep)
 wp = 'src/wsi/sdl3/wsi_window_sdl3.cpp'
 ws = open(wp).read()
+if '<dlfcn.h>' not in ws: ws = '#include <dlfcn.h>' + chr(10) + ws
 old = 'return SDL_Vulkan_CreateSurface(window, instance, nullptr, pSurface)'
 assert old in ws, 'SDL_Vulkan_CreateSurface anchor not found'
 new = (
     '#ifdef __ANDROID__' + chr(10) +
-    '    void* nativeWin = SDL_GetPointerProperty(SDL_GetWindowProperties(window), "SDL.window.android.window", nullptr);' + chr(10) +
+    '    void* sdlLib = dlopen("libSDL3.so", RTLD_LAZY | RTLD_NOLOAD);' + chr(10) +
+    '    if (!sdlLib) sdlLib = dlopen("libSDL3.so", RTLD_LAZY);' + chr(10) +
+    '    auto pfnGetProps = sdlLib ? reinterpret_cast<uint32_t(*)(SDL_Window*)>(dlsym(sdlLib, "SDL_GetWindowProperties")) : nullptr;' + chr(10) +
+    '    auto pfnGetPtr = sdlLib ? reinterpret_cast<void*(*)(uint32_t, const char*, void*)>(dlsym(sdlLib, "SDL_GetPointerProperty")) : nullptr;' + chr(10) +
+    '    void* nativeWin = (pfnGetProps && pfnGetPtr) ? pfnGetPtr(pfnGetProps(window), "SDL.window.android.window", nullptr) : nullptr;' + chr(10) +
     '    if (nativeWin && pfnVkGetInstanceProcAddr) {' + chr(10) +
     '      typedef struct { VkStructureType sType; const void* pNext; uint32_t flags; void* window; } VkAndroidSurfCI;' + chr(10) +
     '      typedef VkResult (VKAPI_PTR *PFN_vkCreateAndroidSurf)(VkInstance, const VkAndroidSurfCI*, const VkAllocationCallbacks*, VkSurfaceKHR*);' + chr(10) +
@@ -61,4 +66,4 @@ new = (
 )
 ws = ws.replace(old, new, 1)
 open(wp, 'w').write(ws)
-print('Patched src/wsi/sdl3/wsi_window_sdl3.cpp')
+print('Patched src/wsi/sdl3/wsi_window_sdl3.cpp (dlsym)')
