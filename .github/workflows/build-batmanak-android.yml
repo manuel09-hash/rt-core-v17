@@ -89,6 +89,19 @@ jobs:
           done
           echo "✅ Hot-patched all guard + trace objects"
 
+
+          python3 - << 'PYEOF'
+          p = "/tmp/ak_src/code_0199.c"
+          s = open(p).read()
+          old = "void F_14108f090(CPU *c) {"
+          new = "void F_14108f090(CPU *c) { if (!c->r8) { c->rsp += 8; return; }"
+          assert old in s, "F_14108f090 not found"
+          s = s.replace(old, new, 1)
+          open(p, "w").write(s)
+          print("✅ Guarded F_14108f090 against NULL ViewportRHI")
+          PYEOF
+          $CC $CFLAGS -c /tmp/ak_src/code_0199.c -o /tmp/ak_obj/code_0199.o
+
       - name: Cache Compiled PhysX/APEX Objects
         id: cache-physx
         uses: actions/cache@v4

@@ -310,6 +310,7 @@ DESCRIPTION_SHIM(T_IDXGIOutput_GetDesc, DXGI_OUTPUT_DESC, 32, NAME_IN_HOST_WCHAR
 extern void *rt_window_metal_layer(uint64_t hwnd);
 
 static void T_IDXGIFactory_CreateSwapChain(CPU *c, uint64_t target) {
+    rt_log("[dxgi] CreateSwapChain ENTER");
     DXGI_SWAP_CHAIN_DESC desc;
     const DXGI_SWAP_CHAIN_DESC *in_desc = ARGUMENT(const DXGI_SWAP_CHAIN_DESC *, 2);
     if (in_desc) {
