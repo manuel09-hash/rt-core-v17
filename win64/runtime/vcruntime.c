@@ -297,6 +297,18 @@ VC(__C_specific_handler) {
     RET(1);
 }
 
-void I_msvcr100_dll__CxxThrowException(CPU *c) { I_vcruntime140_dll__CxxThrowException(c); }
+void I_msvcr100_dll__CxxThrowException(CPU *c) {
+    if (A0) {
+        uint64_t p = rd64(A0);
+        if (p >= 0x100000000ull && p < 0x7f0000000000ull && (p & 1) == 0) {
+            const uint16_t *w = (const uint16_t *)(uintptr_t)p;
+            char buf[256]; int n = 0;
+            while (n < 255 && w[n] >= 0x20 && w[n] < 0x7f) { buf[n] = (char)w[n]; n++; }
+            buf[n] = 0;
+            if (n >= 4) rt_log("[eh] thrown wchar_t*: %s", buf);
+        }
+    }
+    I_vcruntime140_dll__CxxThrowException(c);
+}
 
 void I_msvcr100_dll___CxxFrameHandler3(CPU *c) { I_vcruntime140_dll___CxxFrameHandler3(c); }
