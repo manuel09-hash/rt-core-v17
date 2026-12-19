@@ -321,7 +321,7 @@ public class ArkhamActivity extends SDLActivity {
                 String[] parts = busyLine.trim().split("\\s+");
                 if (parts.length >= 2) {
                     try {
-                        long b = Long.parseLong(parts[0]), t = Long.parseLong(parts <inline-citation-chip>1</inline-citation-chip>);
+                        int sec = 1; long b = Long.parseLong(parts[0]), t = Long.parseLong(parts[sec]);
                         if (t > 0) gpuPct = (int) Math.min(100, (b * 100) / t);
                     } catch (Exception ignored) {}
                 }
