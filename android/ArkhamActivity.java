@@ -8,7 +8,11 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.RectF;
+import android.os.Build;
 import android.os.Bundle;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
 import android.os.Handler;
 import android.os.Looper;
 import android.system.Os;
@@ -51,11 +55,36 @@ public class ArkhamActivity extends SDLActivity {
         } catch (Exception ignored) {
         }
         super.onCreate(savedInstanceState);
+        applyImmersiveFullscreen();
         if (mSurface != null) mSurface.getHolder().setFormat(android.graphics.PixelFormat.OPAQUE);
         overlay = new OverlayView(this);
         addContentView(overlay, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    private void applyImmersiveFullscreen() {
+        try {
+            if (Build.VERSION.SDK_INT >= 28) {
+                WindowManager.LayoutParams lp = getWindow().getAttributes();
+                lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                getWindow().setAttributes(lp);
+            }
+            if (Build.VERSION.SDK_INT >= 30) {
+                getWindow().setDecorFitsSystemWindows(false);
+                WindowInsetsController c = getWindow().getInsetsController();
+                if (c != null) {
+                    c.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                    c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) applyImmersiveFullscreen();
     }
 
     @Override
@@ -163,7 +192,7 @@ public class ArkhamActivity extends SDLActivity {
             for (int i = 0; i < editBtns.length; i++) editBtns[i] = new RectF();
 
             pBg.setColor(Color.argb(60, 15, 20, 30));
-            pActive.setColor(Color.argb(150, 65, 155, 255));
+            pActive.setColor(Color.argb(65, 255, 255, 255));
             pSel.setColor(Color.argb(130, 0, 210, 190));
             pStroke.setColor(Color.argb(170, 230, 240, 255));
             pStroke.setStyle(Paint.Style.STROKE);
