@@ -1205,6 +1205,7 @@ void I_user32_dll_GetClientRect(CPU *c) {
         return;
     }
     Win *win = win_get(A0);
+    if (win && (win->cw <= 0 || win->ch <= 0)) { win->cw = 1360; win->ch = 612; rt_log("[user32] GetClientRect clamped 0x0 -> 1360x612\n"); }
     if (!win) {
         set_last_error(ERROR_INVALID_WINDOW_HANDLE);
         RET(0);
