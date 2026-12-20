@@ -112,7 +112,7 @@ jobs:
           p = "ak_src/code_0149.c"
           s = open(p).read()
           old = "void F_140c20450(CPU *c) {"
-          new = "void F_140c20450(CPU *c) { extern void rt_log(const char *, ...); rt_log(\"[trace] UpdateViewportRHI bDest=%u %ux%u\", (unsigned)c->rdx, (unsigned)c->r8, (unsigned)c->r9); { extern char *getenv(const char *); extern int atoi(const char *); const char *ew = getenv(\"ARKHAM_RES_W\"), *eh = getenv(\"ARKHAM_RES_H\"); int vw = ew ? atoi(ew) : 0, vh = eh ? atoi(eh) : 0; if (vw >= 160 && vh >= 120) { c->r8 = (uint32_t)vw; c->r9 = (uint32_t)vh; } else if ((uint32_t)c->r8 == 0 || (uint32_t)c->r9 == 0) { c->rdx = 0; c->r8 = 1360; c->r9 = 612; } }"
+          new = "void F_140c20450(CPU *c) { extern void rt_log(const char *, ...); rt_log(\"[trace] UpdateViewportRHI bDest=%u %ux%u\", (unsigned)c->rdx, (unsigned)c->r8, (unsigned)c->r9); { extern char *getenv(const char *); extern int atoi(const char *); const char *ew = getenv(\"ARKHAM_RES_W\"), *eh = getenv(\"ARKHAM_RES_H\"); int vw = ew ? atoi(ew) : 0, vh = eh ? atoi(eh) : 0; if (vw >= 160 && vh >= 120) { c->rdx = 0; c->r8 = (uint32_t)vw; c->r9 = (uint32_t)vh; } else if ((uint32_t)c->r8 == 0 || (uint32_t)c->r9 == 0) { c->rdx = 0; c->r8 = 1360; c->r9 = 612; } }"
           assert old in s, "F_140c20450 not found"
           s = s.replace(old, new, 1)
           open(p, "w").write(s)
