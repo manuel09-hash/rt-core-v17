@@ -155,9 +155,7 @@ public class LauncherActivity extends Activity {
         envEdit.setBackgroundColor(Color.parseColor("#161B22"));
         envEdit.setTextColor(Color.parseColor("#E6EDF3"));
         envEdit.setHintTextColor(Color.parseColor("#484F58"));
-        envEdit.setHint("# One per line, e.g.
-# TU_DEBUG=noconform
-# DXVK_HUD=fps");
+        envEdit.setHint("KEY=VALUE (one per line), e.g. TU_DEBUG=noconform");
         envEdit.setTextSize(13);
         envEdit.setTypeface(Typeface.MONOSPACE);
         envEdit.setMinLines(3);
