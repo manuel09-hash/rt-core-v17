@@ -66,6 +66,37 @@ public class ArkhamActivity extends SDLActivity {
                 Os.unsetenv("ARKHAM_VK_DRIVER_DIR");
                 Os.unsetenv("ARKHAM_VK_DRIVER_NAME");
             }
+            int resW = it != null ? it.getIntExtra("res_w", 0) : 0;
+            int resH = it != null ? it.getIntExtra("res_h", 0) : 0;
+            if (resW >= 160 && resH >= 120) {
+                Os.setenv("ARKHAM_RES_W", String.valueOf(resW), true);
+                Os.setenv("ARKHAM_RES_H", String.valueOf(resH), true);
+            } else {
+                Os.unsetenv("ARKHAM_RES_W");
+                Os.unsetenv("ARKHAM_RES_H");
+            }
+            int fpsCap = it != null ? it.getIntExtra("fps_cap", 0) : 0;
+            if (fpsCap > 0) {
+                Os.setenv("DXVK_FRAME_RATE", String.valueOf(fpsCap), true);
+            } else {
+                Os.unsetenv("DXVK_FRAME_RATE");
+            }
+            String customEnv = it != null ? it.getStringExtra("custom_env") : null;
+            if (customEnv != null && !customEnv.trim().isEmpty()) {
+                for (String rawLine : customEnv.split("\\r?\
+")) {
+                    String line = rawLine.trim();
+                    if (line.isEmpty() || line.startsWith("#")) continue;
+                    int eq = line.indexOf('=');
+                    if (eq > 0) {
+                        String k = line.substring(0, eq).trim();
+                        String v = line.substring(eq + 1).trim();
+                        if (!k.isEmpty()) Os.setenv(k, v, true);
+                    }
+                }
+            }
+            if (false) {
+            }
         } catch (Exception ignored) {
         }
         super.onCreate(savedInstanceState);
