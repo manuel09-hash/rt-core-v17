@@ -265,3 +265,6 @@ void I_msvcr100_dll_printf(CPU *c)   { RET(0); }
 void I_msvcp100_dll__max___numeric_limits__K_std__SA_KXZ(CPU *c) { RET(0xFFFFFFFFFFFFFFFFull); }
 
 void I_winhttp_dll_WinHttpCheckPlatform(CPU *c) { RET(1); }
+
+void I_msvcr100_dll_isspace(CPU *c) { int ch = (int)(uint32_t)A0; RET((ch == ' ' || (ch >= 9 && ch <= 13)) ? 1 : 0); }
+void I_msvcp100_dll___Orphan_all__Container_base0_std__QEAAXXZ(CPU *c) { RET(0); }

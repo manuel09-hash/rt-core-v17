@@ -52,6 +52,7 @@ public class ArkhamActivity extends SDLActivity {
                 Os.setenv("DXVK_HUD", "fps,devinfo,drawcalls,pipelines,scale=2", true);
             } else {
                 Os.setenv("DXVK_LOG_LEVEL", "none", true);
+                Os.setenv("DXVK_LOG_PATH", "none", true);
                 Os.unsetenv("DXVK_HUD");
                 Os.setenv("TU_DEBUG", "noconform", true);
             }
