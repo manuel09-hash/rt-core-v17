@@ -404,6 +404,41 @@ static void T_ID3D11DeviceContext_ClearState(CPU *c, uint64_t target);
 static void T_ID3D11DeviceContext_FinishCommandList(CPU *c, uint64_t target);
 static void T_ID3D11DeviceContext_GetData(CPU *c, uint64_t target);
 static void T_ID3D11DeviceContext_Map(CPU *c, uint64_t target);
+#include <sys/syscall.h>
+#include <dlfcn.h>
+#include <time.h>
+typedef void *(*pfn_adpf_get_mgr)(void);
+typedef void *(*pfn_adpf_create)(void *, const int32_t *, size_t, int64_t);
+typedef int   (*pfn_adpf_report)(void *, int64_t);
+static void *ak_adpf_sess = NULL;
+static pfn_adpf_report ak_adpf_report_fn = NULL;
+static int ak_adpf_inited = 0;
+static int64_t ak_adpf_prev_ns = 0;
+static void ak_adpf_tick(void) {
+    struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
+    int64_t now = (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec;
+    if (!ak_adpf_inited) {
+        ak_adpf_inited = 1;
+        void *lib = dlopen("libandroid.so", RTLD_NOW);
+        if (lib) {
+            pfn_adpf_get_mgr get_mgr = (pfn_adpf_get_mgr)dlsym(lib, "APerformanceHint_getManager");
+            pfn_adpf_create create_s = (pfn_adpf_create)dlsym(lib, "APerformanceHint_createSession");
+            ak_adpf_report_fn = (pfn_adpf_report)dlsym(lib, "APerformanceHint_reportActualWorkDuration");
+            if (get_mgr && create_s && ak_adpf_report_fn) {
+                void *mgr = get_mgr();
+                if (mgr) {
+                    int32_t tid = (int32_t)syscall(SYS_gettid);
+                    ak_adpf_sess = create_s(mgr, &tid, 1, 16666667LL);
+                }
+            }
+        }
+    }
+    if (ak_adpf_sess && ak_adpf_report_fn && ak_adpf_prev_ns > 0) {
+        int64_t dt = now - ak_adpf_prev_ns;
+        if (dt > 0 && dt < 500000000LL) ak_adpf_report_fn(ak_adpf_sess, dt);
+    }
+    ak_adpf_prev_ns = now;
+}
 static inline uint64_t ak_rd_cnt(void) {
 #ifdef __aarch64__
     uint64_t v; __asm__ volatile("mrs %0, cntvct_el0" : "=r"(v)); return v;
@@ -505,6 +540,7 @@ static int call_known_function(CPU *c, uint64_t target) {
         ak_prof_si = (uint32_t)c->rdx;
         function->shim(c, target);
         uint64_t _now = ak_rd_cnt();
+        ak_adpf_tick();
         __atomic_fetch_add(&ak_prof_present_t, _now - _t0, __ATOMIC_RELAXED);
         ak_inval_cache(NULL);
         __atomic_fetch_add(&g_arkham_present_frames, 1, __ATOMIC_RELAXED);
