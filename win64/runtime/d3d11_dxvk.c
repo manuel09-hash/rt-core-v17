@@ -110,6 +110,7 @@ typedef struct {
     _Atomic uint64_t address;
     BridgeShim shim;
     const char *name;
+    uint8_t qx_kind;
 } KnownFunction;
 
 #define KNOWN_SLOTS 16384   // a power of two; the headers have about 2000 methods
@@ -143,6 +144,180 @@ static KnownFunction *find_known(uint64_t address) {
 }
 
 // With adopt_lock held.
+
+// ---------------- Arkham Quixote Native Buffer & Staging-Texture Pool ----------------
+#define QX_SLOTS 16384
+#define QX_MAX_FREE_BUF 256
+#define QX_MAX_FREE_TEX 128
+#define QX_MAX_BUF_BYTES (48u << 20)
+#define QX_MAX_TEX_BYTES (48u << 20)
+
+typedef struct {
+    void *obj;
+    uint8_t state;
+    uint8_t kind;
+    uint32_t bytes;
+    uint32_t stamp;
+    union {
+        D3D11_BUFFER_DESC buf;
+        D3D11_TEXTURE2D_DESC tex;
+    } desc;
+} QxEntry;
+
+static QxEntry qx_tbl[QX_SLOTS];
+static pthread_mutex_t qx_mu = PTHREAD_MUTEX_INITIALIZER;
+static uint32_t qx_free_bufs = 0, qx_free_texs = 0;
+static uint64_t qx_free_buf_bytes = 0, qx_free_tex_bytes = 0;
+static uint32_t qx_used_slots = 0, qx_stamp = 0;
+static uint64_t qx_buf_hits = 0, qx_tex_hits = 0;
+
+static inline uint32_t qx_native_addref(void *obj) {
+    typedef uint32_t (*Fn)(void *);
+    void **vt = *(void ***)obj;
+    return ((Fn)(*(vt + 1)))(obj);
+}
+static inline uint32_t qx_native_release(void *obj) {
+    typedef uint32_t (*Fn)(void *);
+    void **vt = *(void ***)obj;
+    return ((Fn)(*(vt + 2)))(obj);
+}
+static uint32_t qx_tex_est_bytes(const D3D11_TEXTURE2D_DESC *d) {
+    uint64_t px = (uint64_t)(d->Width ? d->Width : 1) * (uint64_t)(d->Height ? d->Height : 1);
+    uint64_t arr = d->ArraySize ? d->ArraySize : 1;
+    uint64_t b = px * 4ull * arr;
+    if (d->MipLevels != 1) b = (b * 4ull) / 3ull;
+    return b > 0x7FFFFFFFull ? 0x7FFFFFFFu : (uint32_t)b;
+}
+static void *qx_pop_buf(const D3D11_BUFFER_DESC *desc) {
+    pthread_mutex_lock(&qx_mu);
+    if (qx_free_bufs > 0) {
+        for (size_t i = 0; i < QX_SLOTS; i++) {
+            if (qx_tbl[i].state == 2 && qx_tbl[i].kind == 1 &&
+                memcmp(&qx_tbl[i].desc.buf, desc, sizeof(*desc)) == 0) {
+                void *obj = qx_tbl[i].obj;
+                qx_tbl[i].state = 1;
+                qx_free_bufs--;
+                qx_free_buf_bytes -= qx_tbl[i].bytes;
+                uint64_t hits = ++qx_buf_hits;
+                pthread_mutex_unlock(&qx_mu);
+                qx_native_addref(obj);
+                if (hits == 1 || hits == 100 || hits == 1000 || hits == 5000)
+                    rt_log("[quixote] buffer pool hits=%llu (free=%u, %llu KB)",
+                           (unsigned long long)hits, qx_free_bufs, (unsigned long long)(qx_free_buf_bytes >> 10));
+                return obj;
+            }
+        }
+    }
+    pthread_mutex_unlock(&qx_mu);
+    return NULL;
+}
+static void *qx_pop_tex(const D3D11_TEXTURE2D_DESC *desc) {
+    pthread_mutex_lock(&qx_mu);
+    if (qx_free_texs > 0) {
+        for (size_t i = 0; i < QX_SLOTS; i++) {
+            if (qx_tbl[i].state == 2 && qx_tbl[i].kind == 2 &&
+                memcmp(&qx_tbl[i].desc.tex, desc, sizeof(*desc)) == 0) {
+                void *obj = qx_tbl[i].obj;
+                qx_tbl[i].state = 1;
+                qx_free_texs--;
+                qx_free_tex_bytes -= qx_tbl[i].bytes;
+                uint64_t hits = ++qx_tex_hits;
+                pthread_mutex_unlock(&qx_mu);
+                qx_native_addref(obj);
+                if (hits == 1 || hits == 100 || hits == 1000)
+                    rt_log("[quixote] staging-tex pool hits=%llu (free=%u, %llu KB)",
+                           (unsigned long long)hits, qx_free_texs, (unsigned long long)(qx_free_tex_bytes >> 10));
+                return obj;
+            }
+        }
+    }
+    pthread_mutex_unlock(&qx_mu);
+    return NULL;
+}
+static void qx_track_buf(void *obj, const D3D11_BUFFER_DESC *desc) {
+    pthread_mutex_lock(&qx_mu);
+    if (qx_used_slots < (QX_SLOTS * 3) / 4) {
+        size_t slot = slot_of((uint64_t)(uintptr_t)obj, QX_SLOTS);
+        size_t tomb = QX_SLOTS;
+        for (size_t n = 0; n < QX_SLOTS; n++, slot = (slot + 1) & (QX_SLOTS - 1)) {
+            if (qx_tbl[slot].state == 0) { if (tomb < QX_SLOTS) slot = tomb; break; }
+            if (qx_tbl[slot].state == 3 && tomb == QX_SLOTS) tomb = slot;
+            if ((qx_tbl[slot].state == 1 || qx_tbl[slot].state == 2) && qx_tbl[slot].obj == obj) {
+                pthread_mutex_unlock(&qx_mu);
+                return;
+            }
+        }
+        qx_tbl[slot].obj = obj;
+        qx_tbl[slot].state = 1;
+        qx_tbl[slot].kind = 1;
+        qx_tbl[slot].bytes = desc->ByteWidth;
+        qx_tbl[slot].desc.buf = *desc;
+        qx_used_slots++;
+        pthread_mutex_unlock(&qx_mu);
+        qx_native_addref(obj);
+        return;
+    }
+    pthread_mutex_unlock(&qx_mu);
+}
+static void qx_track_tex(void *obj, const D3D11_TEXTURE2D_DESC *desc) {
+    pthread_mutex_lock(&qx_mu);
+    if (qx_used_slots < (QX_SLOTS * 3) / 4) {
+        size_t slot = slot_of((uint64_t)(uintptr_t)obj, QX_SLOTS);
+        size_t tomb = QX_SLOTS;
+        for (size_t n = 0; n < QX_SLOTS; n++, slot = (slot + 1) & (QX_SLOTS - 1)) {
+            if (qx_tbl[slot].state == 0) { if (tomb < QX_SLOTS) slot = tomb; break; }
+            if (qx_tbl[slot].state == 3 && tomb == QX_SLOTS) tomb = slot;
+            if ((qx_tbl[slot].state == 1 || qx_tbl[slot].state == 2) && qx_tbl[slot].obj == obj) {
+                pthread_mutex_unlock(&qx_mu);
+                return;
+            }
+        }
+        qx_tbl[slot].obj = obj;
+        qx_tbl[slot].state = 1;
+        qx_tbl[slot].kind = 2;
+        qx_tbl[slot].bytes = qx_tex_est_bytes(desc);
+        qx_tbl[slot].desc.tex = *desc;
+        qx_used_slots++;
+        pthread_mutex_unlock(&qx_mu);
+        qx_native_addref(obj);
+        return;
+    }
+    pthread_mutex_unlock(&qx_mu);
+}
+static int qx_on_release_one(void *obj) {
+    void *evict_obj = NULL;
+    int handled = 0;
+    pthread_mutex_lock(&qx_mu);
+    size_t slot = slot_of((uint64_t)(uintptr_t)obj, QX_SLOTS);
+    for (size_t n = 0; n < QX_SLOTS; n++, slot = (slot + 1) & (QX_SLOTS - 1)) {
+        if (qx_tbl[slot].state == 0) break;
+        if (qx_tbl[slot].state == 1 && qx_tbl[slot].obj == obj) {
+            handled = 1;
+            uint8_t kind = qx_tbl[slot].kind;
+            uint32_t b = qx_tbl[slot].bytes;
+            int fit = (kind == 1)
+                ? (qx_free_bufs < QX_MAX_FREE_BUF && qx_free_buf_bytes + b <= QX_MAX_BUF_BYTES)
+                : (qx_free_texs < QX_MAX_FREE_TEX && qx_free_tex_bytes + b <= QX_MAX_TEX_BYTES);
+            if (fit) {
+                qx_tbl[slot].state = 2;
+                qx_tbl[slot].stamp = ++qx_stamp;
+                if (kind == 1) { qx_free_bufs++; qx_free_buf_bytes += b; }
+                else           { qx_free_texs++; qx_free_tex_bytes += b; }
+            } else {
+                qx_tbl[slot].state = 3;
+                qx_tbl[slot].obj = NULL;
+                qx_used_slots--;
+                evict_obj = obj;
+            }
+            break;
+        }
+    }
+    pthread_mutex_unlock(&qx_mu);
+    if (evict_obj) qx_native_release(evict_obj);
+    return handled;
+}
+
+
 static void learn_function(uint64_t address, const BridgeMethod *method) {
     KnownFunction *function = find_known(address);
     if (function) {
@@ -162,6 +337,10 @@ static void learn_function(uint64_t address, const BridgeMethod *method) {
         slot = (slot + 1) & (KNOWN_SLOTS - 1);
     known[slot].shim = method->shim;
     known[slot].name = method->name;
+    known[slot].qx_kind =
+        (strstr(method->name, "::Release") != NULL) ? 1 :
+        (strcmp(method->name, "ID3D11Device::CreateBuffer") == 0) ? 2 :
+        (strcmp(method->name, "ID3D11Device::CreateTexture2D") == 0) ? 3 : 0;
     atomic_store(&known[slot].address, address);
     known_count++;
 }
@@ -274,6 +453,50 @@ static int call_known_function(CPU *c, uint64_t target) {
     } else if (function->shim == T_ID3D11DeviceContext_ExecuteCommandList) {
         __sync_fetch_and_add(&g_exec_cl, 1);
         function->shim(c, target);
+    } else if (function->qx_kind == 1) {
+        void *self = (void *)(uintptr_t)c->rcx;
+        function->shim(c, target);
+        if (c->rax == 1 && self && qx_on_release_one(self))
+            c->rax = 0;
+    } else if (function->qx_kind == 2) {
+        const D3D11_BUFFER_DESC *bdesc = (const D3D11_BUFFER_DESC *)(uintptr_t)c->rdx;
+        const void *init_data = (const void *)(uintptr_t)c->r8;
+        void **pp_out = (void **)(uintptr_t)c->r9;
+        int poolable = bdesc && !init_data && pp_out &&
+            bdesc->ByteWidth > 0 && bdesc->ByteWidth <= (8u << 20) &&
+            (bdesc->BindFlags & (D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS)) == 0;
+        void *reused = poolable ? qx_pop_buf(bdesc) : NULL;
+        if (reused) {
+            *pp_out = reused;
+            c->rax = 0;
+        } else {
+            function->shim(c, target);
+            if (poolable && (int32_t)c->rax >= 0 && *pp_out)
+                qx_track_buf(*pp_out, bdesc);
+        }
+    } else if (function->qx_kind == 3) {
+        const D3D11_TEXTURE2D_DESC *tdesc = (const D3D11_TEXTURE2D_DESC *)(uintptr_t)c->rdx;
+        const void *init_data = (const void *)(uintptr_t)c->r8;
+        void **pp_out = (void **)(uintptr_t)c->r9;
+        int poolable = tdesc && !init_data && pp_out &&
+            tdesc->Usage == D3D11_USAGE_STAGING && tdesc->BindFlags == 0;
+        D3D11_TEXTURE2D_DESC norm;
+        if (poolable) {
+            norm = *tdesc;
+            if (norm.Width == 0) norm.Width = 1;
+            if (norm.Height == 0) norm.Height = 1;
+            if (norm.SampleDesc.Count == 0) norm.SampleDesc.Count = 1;
+            if (norm.SampleDesc.Count == 1 && norm.SampleDesc.Quality != 0) norm.SampleDesc.Quality = 0;
+        }
+        void *reused = poolable ? qx_pop_tex(&norm) : NULL;
+        if (reused) {
+            *pp_out = reused;
+            c->rax = 0;
+        } else {
+            function->shim(c, target);
+            if (poolable && (int32_t)c->rax >= 0 && *pp_out)
+                qx_track_tex(*pp_out, &norm);
+        }
     } else {
         function->shim(c, target);
     }
