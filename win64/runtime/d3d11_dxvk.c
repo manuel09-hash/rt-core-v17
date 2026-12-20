@@ -403,6 +403,23 @@ static void T_IDXGISwapChain_Present(CPU *c, uint64_t target);
 static void T_ID3D11DeviceContext_ClearState(CPU *c, uint64_t target);
 static void T_ID3D11DeviceContext_FinishCommandList(CPU *c, uint64_t target);
 static void T_ID3D11DeviceContext_GetData(CPU *c, uint64_t target);
+static void T_ID3D11DeviceContext_Map(CPU *c, uint64_t target);
+static inline uint64_t ak_rd_cnt(void) {
+#ifdef __aarch64__
+    uint64_t v; __asm__ volatile("mrs %0, cntvct_el0" : "=r"(v)); return v;
+#else
+    return 0;
+#endif
+}
+static inline uint64_t ak_rd_frq(void) {
+#ifdef __aarch64__
+    uint64_t f; __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(f)); return f ? f : 19200000ull;
+#else
+    return 1000000000ull;
+#endif
+}
+static uint64_t ak_prof_present_t, ak_prof_map_t, ak_prof_gd_t, ak_prof_d3d_t, ak_prof_last_t;
+static uint32_t ak_prof_frames, ak_prof_calls, ak_prof_draws, ak_prof_maps, ak_prof_gds, ak_prof_si;
 static void T_ID3D11DeviceContext_IASetInputLayout(CPU *c, uint64_t target);
 static void T_ID3D11DeviceContext_IASetPrimitiveTopology(CPU *c, uint64_t target);
 static void T_ID3D11DeviceContext_RSSetState(CPU *c, uint64_t target);
@@ -475,12 +492,56 @@ static int call_known_function(CPU *c, uint64_t target) {
     KnownFunction *function = find_known(target);
     if (!function)
         return 0;
+    uint64_t _t0 = ak_rd_cnt();
+    __atomic_fetch_add(&ak_prof_calls, 1, __ATOMIC_RELAXED);
     if (function->shim == T_ID3D11DeviceContext_DrawIndexed || function->shim == T_ID3D11DeviceContext_Draw) {
+        __atomic_fetch_add(&ak_prof_draws, 1, __ATOMIC_RELAXED);
         function->shim(c, target);
+    } else if (function->shim == T_ID3D11DeviceContext_Map) {
+        __atomic_fetch_add(&ak_prof_maps, 1, __ATOMIC_RELAXED);
+        function->shim(c, target);
+        __atomic_fetch_add(&ak_prof_map_t, ak_rd_cnt() - _t0, __ATOMIC_RELAXED);
     } else if (function->shim == T_IDXGISwapChain_Present) {
+        ak_prof_si = (uint32_t)c->rdx;
         function->shim(c, target);
+        uint64_t _now = ak_rd_cnt();
+        __atomic_fetch_add(&ak_prof_present_t, _now - _t0, __ATOMIC_RELAXED);
         ak_inval_cache(NULL);
         __atomic_fetch_add(&g_arkham_present_frames, 1, __ATOMIC_RELAXED);
+        if (++ak_prof_frames >= 60) {
+            if (ak_prof_last_t) {
+                double to_ms = 1000.0 / (double)ak_rd_frq();
+                double tot_ms = (double)(_now - ak_prof_last_t) * to_ms / 60.0;
+                double p_ms = (double)__atomic_exchange_n(&ak_prof_present_t, 0, __ATOMIC_RELAXED) * to_ms / 60.0;
+                double m_ms = (double)__atomic_exchange_n(&ak_prof_map_t, 0, __ATOMIC_RELAXED) * to_ms / 60.0;
+                double g_ms = (double)__atomic_exchange_n(&ak_prof_gd_t, 0, __ATOMIC_RELAXED) * to_ms / 60.0;
+                double d_ms = (double)__atomic_exchange_n(&ak_prof_d3d_t, 0, __ATOMIC_RELAXED) * to_ms / 60.0;
+                double o_ms = d_ms - m_ms - g_ms; if (o_ms < 0) o_ms = 0;
+                double cpu_ms = tot_ms - p_ms - d_ms; if (cpu_ms < 0) cpu_ms = 0;
+                uint32_t cl = __atomic_exchange_n(&ak_prof_calls, 0, __ATOMIC_RELAXED) / 60;
+                uint32_t dr = __atomic_exchange_n(&ak_prof_draws, 0, __ATOMIC_RELAXED) / 60;
+                uint32_t mp = __atomic_exchange_n(&ak_prof_maps, 0, __ATOMIC_RELAXED) / 60;
+                uint32_t gd = __atomic_exchange_n(&ak_prof_gds, 0, __ATOMIC_RELAXED) / 60;
+                FILE *pf = fopen("/sdcard/Download/ak_prof.txt", "a");
+                if (pf) {
+                    fprintf(pf, "[PROF] fps=%.1f frame=%.1fms | present=%.1fms(si=%u) map=%.1fms(%u) getdata=%.1fms(%u) d3d_other=%.1fms | cpu_game=%.1fms | calls=%u draws=%u\n",
+                        tot_ms > 0.1 ? 1000.0 / tot_ms : 0.0, tot_ms, p_ms, ak_prof_si, m_ms, mp, g_ms, gd, o_ms, cpu_ms, cl, dr);
+                    fclose(pf);
+                }
+            } else {
+                __atomic_exchange_n(&ak_prof_present_t, 0, __ATOMIC_RELAXED);
+                __atomic_exchange_n(&ak_prof_map_t, 0, __ATOMIC_RELAXED);
+                __atomic_exchange_n(&ak_prof_gd_t, 0, __ATOMIC_RELAXED);
+                __atomic_exchange_n(&ak_prof_d3d_t, 0, __ATOMIC_RELAXED);
+                __atomic_exchange_n(&ak_prof_calls, 0, __ATOMIC_RELAXED);
+                __atomic_exchange_n(&ak_prof_draws, 0, __ATOMIC_RELAXED);
+                __atomic_exchange_n(&ak_prof_maps, 0, __ATOMIC_RELAXED);
+                __atomic_exchange_n(&ak_prof_gds, 0, __ATOMIC_RELAXED);
+            }
+            ak_prof_last_t = _now;
+            ak_prof_frames = 0;
+        }
+        return 1;
     } else if (function->shim == T_ID3D11DeviceContext_VSSetShader) {
         void *ctx = (void *)(uintptr_t)c->rcx, *vs = (void *)(uintptr_t)c->rdx;
         if ((uint32_t)c->r9 == 0) {
@@ -568,6 +629,7 @@ static int call_known_function(CPU *c, uint64_t target) {
         ak_inval_cache((void *)(uintptr_t)c->rcx);
         function->shim(c, target);
     } else if (function->shim == T_ID3D11DeviceContext_GetData) {
+        __atomic_fetch_add(&ak_prof_gds, 1, __ATOMIC_RELAXED);
         function->shim(c, target);
         if ((uint32_t)c->rax == 1u) {
             g_ak_query_spins++;
@@ -576,6 +638,7 @@ static int call_known_function(CPU *c, uint64_t target) {
         } else {
             g_ak_query_spins = 0;
         }
+        __atomic_fetch_add(&ak_prof_gd_t, ak_rd_cnt() - _t0, __ATOMIC_RELAXED);
     } else if (function->qx_kind == 1) {
         void *self = (void *)(uintptr_t)c->rcx;
         function->shim(c, target);
@@ -624,6 +687,7 @@ static int call_known_function(CPU *c, uint64_t target) {
         function->shim(c, target);
     }
     c->rsp += 8;   // the return address the game's call pushed
+    __atomic_fetch_add(&ak_prof_d3d_t, ak_rd_cnt() - _t0, __ATOMIC_RELAXED);
     return 1;
 }
 
