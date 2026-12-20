@@ -403,12 +403,20 @@ static void T_IDXGISwapChain_Present(CPU *c, uint64_t target);
 static void T_ID3D11DeviceContext_ClearState(CPU *c, uint64_t target);
 static void T_ID3D11DeviceContext_FinishCommandList(CPU *c, uint64_t target);
 static void T_ID3D11DeviceContext_GetData(CPU *c, uint64_t target);
+static void T_ID3D11DeviceContext_IASetInputLayout(CPU *c, uint64_t target);
+static void T_ID3D11DeviceContext_IASetPrimitiveTopology(CPU *c, uint64_t target);
+static void T_ID3D11DeviceContext_RSSetState(CPU *c, uint64_t target);
+static void T_ID3D11DeviceContext_OMSetDepthStencilState(CPU *c, uint64_t target);
+static void T_ID3D11DeviceContext_OMSetBlendState(CPU *c, uint64_t target);
 
 typedef struct {
     void *ctx;
     void *vs;
     void *ps;
-    uint8_t vs_valid, ps_valid, vp_valid, rt_valid;
+    uint8_t vs_valid, ps_valid, vp_valid, rt_valid, il_valid, topo_valid, rs_valid, dss_valid, blend_valid, blend_has_f;
+    void *il, *rs, *dss, *blend;
+    uint32_t topo, dss_ref, blend_mask;
+    float blend_f[4];
     float vp[6];
     uint32_t rt_n;
     void *rtv[8];
@@ -441,6 +449,11 @@ static inline void ak_inval_cache(void *ctx) {
             g_ak_ctx_cache[i].ps_valid = 0;
             g_ak_ctx_cache[i].vp_valid = 0;
             g_ak_ctx_cache[i].rt_valid = 0;
+            g_ak_ctx_cache[i].il_valid = 0;
+            g_ak_ctx_cache[i].topo_valid = 0;
+            g_ak_ctx_cache[i].rs_valid = 0;
+            g_ak_ctx_cache[i].dss_valid = 0;
+            g_ak_ctx_cache[i].blend_valid = 0;
         }
     }
 }
@@ -511,6 +524,43 @@ static int call_known_function(CPU *c, uint64_t target) {
         } else {
             cc->rt_valid = 0;
         }
+        function->shim(c, target);
+    } else if (function->shim == T_ID3D11DeviceContext_IASetInputLayout) {
+        AkCtxCache *cc = ak_get_cache((void *)(uintptr_t)c->rcx);
+        void *il = (void *)(uintptr_t)c->rdx;
+        if (cc->il_valid && cc->il == il) return 1;
+        cc->il = il; cc->il_valid = 1;
+        function->shim(c, target);
+    } else if (function->shim == T_ID3D11DeviceContext_IASetPrimitiveTopology) {
+        AkCtxCache *cc = ak_get_cache((void *)(uintptr_t)c->rcx);
+        uint32_t topo = (uint32_t)c->rdx;
+        if (cc->topo_valid && cc->topo == topo) return 1;
+        cc->topo = topo; cc->topo_valid = 1;
+        function->shim(c, target);
+    } else if (function->shim == T_ID3D11DeviceContext_RSSetState) {
+        AkCtxCache *cc = ak_get_cache((void *)(uintptr_t)c->rcx);
+        void *rs = (void *)(uintptr_t)c->rdx;
+        if (cc->rs_valid && cc->rs == rs) return 1;
+        cc->rs = rs; cc->rs_valid = 1;
+        function->shim(c, target);
+    } else if (function->shim == T_ID3D11DeviceContext_OMSetDepthStencilState) {
+        AkCtxCache *cc = ak_get_cache((void *)(uintptr_t)c->rcx);
+        void *dss = (void *)(uintptr_t)c->rdx;
+        uint32_t ref = (uint32_t)c->r8;
+        if (cc->dss_valid && cc->dss == dss && cc->dss_ref == ref) return 1;
+        cc->dss = dss; cc->dss_ref = ref; cc->dss_valid = 1;
+        function->shim(c, target);
+    } else if (function->shim == T_ID3D11DeviceContext_OMSetBlendState) {
+        AkCtxCache *cc = ak_get_cache((void *)(uintptr_t)c->rcx);
+        void *bl = (void *)(uintptr_t)c->rdx;
+        const float *bf = (const float *)(uintptr_t)c->r8;
+        uint32_t mask = (uint32_t)c->r9;
+        uint8_t has_f = bf ? 1 : 0;
+        if (cc->blend_valid && cc->blend == bl && cc->blend_mask == mask && cc->blend_has_f == has_f &&
+            (!has_f || memcmp(cc->blend_f, bf, 16) == 0)) return 1;
+        cc->blend = bl; cc->blend_mask = mask; cc->blend_has_f = has_f;
+        if (has_f) memcpy(cc->blend_f, bf, 16);
+        cc->blend_valid = 1;
         function->shim(c, target);
     } else if (function->shim == T_ID3D11DeviceContext_ClearState ||
                function->shim == T_ID3D11DeviceContext_FinishCommandList ||

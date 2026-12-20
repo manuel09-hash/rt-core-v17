@@ -197,6 +197,7 @@ void I_kernel32_dll_QueryPerformanceFrequency(CPU *c) {
 
 #ifdef __ANDROID__
 #include <sys/syscall.h>
+#include <sys/prctl.h>
 #include <sys/mman.h>
 static volatile int g_ak_cores_inited = 0;
 static unsigned long g_ak_big_mask = 0, g_ak_little_mask = 0;
@@ -234,6 +235,7 @@ static void ak_init_core_masks(void) {
 }
 
 static void ak_pin_thread_by_name(const char *name) {
+    prctl(PR_SET_TIMERSLACK, 1, 0, 0, 0);
     if (!name || !*name) return;
     if (!g_ak_cores_inited) ak_init_core_masks();
     if (!g_ak_has_hetero) return;
@@ -302,6 +304,10 @@ static void sleep_ms(uint32_t ms) {
     }
 }
 void I_kernel32_dll_Sleep(CPU *c) {
+#ifdef __ANDROID__
+    static __thread int s_slack = 0;
+    if (!s_slack) { s_slack = 1; prctl(PR_SET_TIMERSLACK, 1, 0, 0, 0); }
+#endif
     uint32_t ms = (uint32_t)A0;
     long_sleep_note(c, ms);
     if (ms)
