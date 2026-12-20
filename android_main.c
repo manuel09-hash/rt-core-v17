@@ -30,7 +30,9 @@ int SDL_main(int argc, char *argv[]) {
     snprintf(p, sizeof p, "%s/Library/Application Support/ArkhamKnightRecomp", home);
     mkdirs(p);
 
+    const char *env_dir = getenv("ARKHAM_GAME_DIR");
     const char *candidates[] = {
+        (env_dir && *env_dir) ? env_dir : "",
         "/storage/emulated/0/Download/1DM/Compressed/Batman-AK-SteamRIP.com/game",
         "/storage/emulated/0/BatmanArkhamKnight",
         "/storage/emulated/0/Games/BatmanArkhamKnight",
@@ -39,7 +41,8 @@ int SDL_main(int argc, char *argv[]) {
     char game_dir[1024];
     char exe_path[1024];
     int found = 0;
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 4; i++) {
+        if (!candidates[i] || !*candidates[i]) continue;
         snprintf(exe_path, sizeof exe_path, "%s/Binaries/Win64/BatmanAK.exe", candidates[i]);
         if (access(exe_path, R_OK) == 0) {
             snprintf(game_dir, sizeof game_dir, "%s", candidates[i]);

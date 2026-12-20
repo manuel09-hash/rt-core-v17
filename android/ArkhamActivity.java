@@ -81,6 +81,9 @@ public class ArkhamActivity extends SDLActivity {
             } else {
                 Os.unsetenv("DXVK_FRAME_RATE");
             }
+            String gameDir = it != null ? it.getStringExtra("game_dir") : null;
+            if (gameDir != null && !gameDir.isEmpty()) Os.setenv("ARKHAM_GAME_DIR", gameDir, true);
+            else Os.unsetenv("ARKHAM_GAME_DIR");
             String customEnv = it != null ? it.getStringExtra("custom_env") : null;
             if (customEnv != null && !customEnv.trim().isEmpty()) {
                 for (String rawLine : customEnv.split("\n")) {

@@ -397,6 +397,54 @@ static void bridge_adopt_by_iid(const GUID *iid, void **object);
 
 // The game called `target`, an address that is no guest function. Answers whether it was one of DXMT's.
 static void T_IDXGISwapChain_Present(CPU *c, uint64_t target);
+
+#include <sched.h>
+#include <unistd.h>
+static void T_ID3D11DeviceContext_ClearState(CPU *c, uint64_t target);
+static void T_ID3D11DeviceContext_FinishCommandList(CPU *c, uint64_t target);
+static void T_ID3D11DeviceContext_GetData(CPU *c, uint64_t target);
+
+typedef struct {
+    void *ctx;
+    void *vs;
+    void *ps;
+    uint8_t vs_valid, ps_valid, vp_valid, rt_valid;
+    float vp[6];
+    uint32_t rt_n;
+    void *rtv[8];
+    void *dsv;
+} AkCtxCache;
+
+static __thread AkCtxCache g_ak_ctx_cache[4];
+static __thread uint32_t g_ak_query_spins = 0;
+
+static inline AkCtxCache *ak_get_cache(void *ctx) {
+    for (int i = 0; i < 4; i++) {
+        if (g_ak_ctx_cache[i].ctx == ctx) return &g_ak_ctx_cache[i];
+    }
+    for (int i = 0; i < 4; i++) {
+        if (!g_ak_ctx_cache[i].ctx) {
+            memset(&g_ak_ctx_cache[i], 0, sizeof(AkCtxCache));
+            g_ak_ctx_cache[i].ctx = ctx;
+            return &g_ak_ctx_cache[i];
+        }
+    }
+    memset(&g_ak_ctx_cache[0], 0, sizeof(AkCtxCache));
+    g_ak_ctx_cache[0].ctx = ctx;
+    return &g_ak_ctx_cache[0];
+}
+
+static inline void ak_inval_cache(void *ctx) {
+    for (int i = 0; i < 4; i++) {
+        if (!ctx || g_ak_ctx_cache[i].ctx == ctx) {
+            g_ak_ctx_cache[i].vs_valid = 0;
+            g_ak_ctx_cache[i].ps_valid = 0;
+            g_ak_ctx_cache[i].vp_valid = 0;
+            g_ak_ctx_cache[i].rt_valid = 0;
+        }
+    }
+}
+
 static void T_ID3D11DeviceContext_DrawIndexed(CPU *c, uint64_t target);
 static void T_ID3D11DeviceContext_Draw(CPU *c, uint64_t target);
 static void T_ID3D11Device_CreateVertexShader(CPU *c, uint64_t target);
@@ -415,49 +463,69 @@ static int call_known_function(CPU *c, uint64_t target) {
     if (!function)
         return 0;
     if (function->shim == T_ID3D11DeviceContext_DrawIndexed || function->shim == T_ID3D11DeviceContext_Draw) {
-        __sync_fetch_and_add(&g_frame_draws, 1);
-        static uint32_t dr_log = 0;
-        if (dr_log < 8) { dr_log++; rt_log("[d3d11] DRAW ctx=%p count=%u start=%u base=%d (vs=%u/%u ps=%u/%u cl=%u)", (void*)c->rcx, (unsigned)(uint32_t)c->rdx, (unsigned)(uint32_t)c->r8, (int)(int32_t)c->r9, g_vs_ok, g_vs_fail, g_ps_ok, g_ps_fail, g_exec_cl); }
         function->shim(c, target);
     } else if (function->shim == T_IDXGISwapChain_Present) {
-        static uint32_t pres_cnt = 0;
-        uint32_t si = (uint32_t)c->rdx, fl = (uint32_t)c->r8;
         function->shim(c, target);
-        pres_cnt++;
-        uint32_t draws = __sync_lock_test_and_set(&g_frame_draws, 0);
-        (void)draws; (void)si; (void)fl;
+        ak_inval_cache(NULL);
         __atomic_fetch_add(&g_arkham_present_frames, 1, __ATOMIC_RELAXED);
-    } else if (function->shim == T_ID3D11Device_CreateVertexShader) {
-        function->shim(c, target);
-        if ((int32_t)c->rax >= 0) __sync_fetch_and_add(&g_vs_ok, 1);
-        else { uint32_t f = __sync_fetch_and_add(&g_vs_fail, 1); if (f < 5) rt_log("[d3d11] CreateVertexShader FAIL hr=0x%08x", (unsigned)(uint32_t)c->rax); }
-    } else if (function->shim == T_ID3D11Device_CreatePixelShader) {
-        function->shim(c, target);
-        if ((int32_t)c->rax >= 0) {
-            uint32_t n = __sync_fetch_and_add(&g_ps_ok, 1);
-            if (n < 3) { const char *b = (const char *)c->rdx; rt_log("[d3d11] PS#%u name=%s len=%zu magic=%.4s", n, function->name, (size_t)c->r8, b ? b : "NULL"); }
-        }
-        else { uint32_t f = __sync_fetch_and_add(&g_ps_fail, 1); if (f < 5) rt_log("[d3d11] CreatePixelShader FAIL hr=0x%08x", (unsigned)(uint32_t)c->rax); }
-    } else if (function->shim == T_ID3D11DeviceContext_OMSetRenderTargets) {
-        uint32_t n = (uint32_t)c->rdx; void **rtvs = (void **)c->r8; void *dsv = (void *)c->r9;
-        if (g_d3d_diag_logged < 8) { __sync_fetch_and_add(&g_d3d_diag_logged, 1); rt_log("[d3d11] OMSetRT ctx=%p n=%u rtv0=%p dsv=%p", (void*)c->rcx, n, (n && rtvs) ? rtvs[0] : NULL, dsv); }
-        function->shim(c, target);
-    } else if (function->shim == T_ID3D11DeviceContext_RSSetViewports) {
-        uint32_t n = (uint32_t)c->rdx; const float *vp = (const float *)c->r8;
-        static uint32_t vp_log = 0;
-        if (vp_log < 8) { vp_log++; rt_log("[d3d11] RSSetVP ctx=%p n=%u rect=(%.0f,%.0f %.0fx%.0f)", (void*)c->rcx, n, (n && vp)?*vp:0.f, (n && vp)?*(vp+1):0.f, (n && vp)?*(vp+2):0.f, (n && vp)?*(vp+3):0.f); }
-        function->shim(c, target);
     } else if (function->shim == T_ID3D11DeviceContext_VSSetShader) {
-        static uint32_t vs_set = 0;
-        if (vs_set < 8) { vs_set++; rt_log("[d3d11] VSSetShader ctx=%p vs=%p", (void*)c->rcx, (void*)c->rdx); }
+        void *ctx = (void *)(uintptr_t)c->rcx, *vs = (void *)(uintptr_t)c->rdx;
+        if ((uint32_t)c->r9 == 0) {
+            AkCtxCache *cc = ak_get_cache(ctx);
+            if (cc->vs_valid && cc->vs == vs) return 1;
+            cc->vs = vs; cc->vs_valid = 1;
+        }
         function->shim(c, target);
     } else if (function->shim == T_ID3D11DeviceContext_PSSetShader) {
-        static uint32_t ps_set = 0;
-        if (ps_set < 8) { ps_set++; rt_log("[d3d11] PSSetShader ctx=%p ps=%p", (void*)c->rcx, (void*)c->rdx); }
+        void *ctx = (void *)(uintptr_t)c->rcx, *ps = (void *)(uintptr_t)c->rdx;
+        if ((uint32_t)c->r9 == 0) {
+            AkCtxCache *cc = ak_get_cache(ctx);
+            if (cc->ps_valid && cc->ps == ps) return 1;
+            cc->ps = ps; cc->ps_valid = 1;
+        }
         function->shim(c, target);
-    } else if (function->shim == T_ID3D11DeviceContext_ExecuteCommandList) {
-        __sync_fetch_and_add(&g_exec_cl, 1);
+    } else if (function->shim == T_ID3D11DeviceContext_RSSetViewports) {
+        void *ctx = (void *)(uintptr_t)c->rcx;
+        uint32_t n = (uint32_t)c->rdx;
+        const float *vp = (const float *)(uintptr_t)c->r8;
+        AkCtxCache *cc = ak_get_cache(ctx);
+        if (n == 1 && vp) {
+            if (cc->vp_valid && memcmp(cc->vp, vp, 24) == 0) return 1;
+            memcpy(cc->vp, vp, 24); cc->vp_valid = 1;
+        } else {
+            cc->vp_valid = 0;
+        }
         function->shim(c, target);
+    } else if (function->shim == T_ID3D11DeviceContext_OMSetRenderTargets) {
+        void *ctx = (void *)(uintptr_t)c->rcx;
+        uint32_t n = (uint32_t)c->rdx;
+        void **rtvs = (void **)(uintptr_t)c->r8;
+        void *dsv = (void *)(uintptr_t)c->r9;
+        AkCtxCache *cc = ak_get_cache(ctx);
+        if (n <= 8 && (n == 0 || rtvs)) {
+            if (cc->rt_valid && cc->rt_n == n && cc->dsv == dsv &&
+                (n == 0 || memcmp(cc->rtv, rtvs, n * sizeof(void *)) == 0)) return 1;
+            cc->rt_n = n; cc->dsv = dsv;
+            if (n) memcpy(cc->rtv, rtvs, n * sizeof(void *));
+            cc->rt_valid = 1;
+        } else {
+            cc->rt_valid = 0;
+        }
+        function->shim(c, target);
+    } else if (function->shim == T_ID3D11DeviceContext_ClearState ||
+               function->shim == T_ID3D11DeviceContext_FinishCommandList ||
+               function->shim == T_ID3D11DeviceContext_ExecuteCommandList) {
+        ak_inval_cache((void *)(uintptr_t)c->rcx);
+        function->shim(c, target);
+    } else if (function->shim == T_ID3D11DeviceContext_GetData) {
+        function->shim(c, target);
+        if ((uint32_t)c->rax == 1u) {
+            g_ak_query_spins++;
+            if (g_ak_query_spins > 16) usleep(50);
+            else if (g_ak_query_spins > 2) sched_yield();
+        } else {
+            g_ak_query_spins = 0;
+        }
     } else if (function->qx_kind == 1) {
         void *self = (void *)(uintptr_t)c->rcx;
         function->shim(c, target);

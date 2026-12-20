@@ -194,15 +194,96 @@ void I_kernel32_dll_QueryPerformanceFrequency(CPU *c) {
     wr64(A0, 1000000000ull);
     RET(1);
 }
+
+#ifdef __ANDROID__
+#include <sched.h>
+#include <sys/mman.h>
+static volatile int g_ak_cores_inited = 0;
+static cpu_set_t g_ak_big_mask, g_ak_little_mask;
+static int g_ak_has_hetero = 0;
+
+static void ak_init_core_masks(void) {
+    if (__sync_lock_test_and_set(&g_ak_cores_inited, 1)) return;
+    unsigned long freqs[16] = {0};
+    unsigned long min_f = ~0ul, max_f = 0;
+    int ncpu = 0;
+    for (int i = 0; i < 16; i++) {
+        char p[96];
+        snprintf(p, sizeof p, "/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq", i);
+        FILE *f = fopen(p, "r");
+        if (!f) continue;
+        unsigned long v = 0;
+        if (fscanf(f, "%lu", &v) == 1 && v > 0) {
+            freqs[i] = v;
+            if (v < min_f) min_f = v;
+            if (v > max_f) max_f = v;
+            ncpu = i + 1;
+        }
+        fclose(f);
+    }
+    CPU_ZERO(&g_ak_big_mask);
+    CPU_ZERO(&g_ak_little_mask);
+    if (ncpu >= 4 && max_f > min_f) {
+        for (int i = 0; i < ncpu; i++) {
+            if (!freqs[i]) continue;
+            if (freqs[i] > min_f) CPU_SET(i, &g_ak_big_mask);
+            else CPU_SET(i, &g_ak_little_mask);
+        }
+        g_ak_has_hetero = 1;
+    }
+}
+
+static void ak_pin_thread_by_name(const char *name) {
+    if (!name || !*name) return;
+    if (!g_ak_cores_inited) ak_init_core_masks();
+    if (!g_ak_has_hetero) return;
+    if (strstr(name, "RenderingThread") || strstr(name, "GameThread")) {
+        sched_setaffinity(0, sizeof(cpu_set_t), &g_ak_big_mask);
+    } else if (strstr(name, "Hydra") || strstr(name, "Async") || strstr(name, "Audio") ||
+               strstr(name, "Wwise") || strstr(name, "Stat") || strstr(name, "Http") ||
+               strstr(name, "Telemetry")) {
+        sched_setaffinity(0, sizeof(cpu_set_t), &g_ak_little_mask);
+    }
+}
+
+static inline uint64_t ak_fast_ns(void) {
+#ifdef __aarch64__
+    static uint64_t s_freq = 0;
+    if (!s_freq) {
+        uint64_t f = 0;
+        __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(f));
+        s_freq = f ? f : 19200000ull;
+    }
+    uint64_t cnt = 0;
+    __asm__ volatile("mrs %0, cntvct_el0" : "=r"(cnt));
+    return (uint64_t)(((__uint128_t)cnt * 1000000000ull) / s_freq);
+#else
+    return host_uptime_ns();
+#endif
+}
+#endif
+
 void I_kernel32_dll_QueryPerformanceCounter(CPU *c) {
+#ifdef __ANDROID__
+    wr64(A0, ak_fast_ns());
+#else
     wr64(A0, host_uptime_ns());
+#endif
     RET(1);
 }
 void I_kernel32_dll_GetTickCount(CPU *c) {
+#ifdef __ANDROID__
+    RET((uint32_t)(ak_fast_ns() / 1000000ull));
+#else
     RET((uint32_t)(host_uptime_ns() / 1000000));
+#endif
 }
 void I_kernel32_dll_GetTickCount64(CPU *c) {
+#ifdef __ANDROID__
+    RET(ak_fast_ns() / 1000000ull);
+#else
     RET(host_uptime_ns() / 1000000);
+#endif
 }
 static void long_sleep_note(CPU *c, uint32_t ms) {
     if (ms <= 1000)
@@ -528,8 +609,13 @@ void I_kernel32_dll_VirtualFree(CPU *c) {
         hi = region->base + region->size;   // size 0: the whole region from that address
     if (hi > lo && rt_game.decommit_within_host_pages)
         decommit_within_host_pages(lo, hi, region != NULL);
-    else if (hi > lo)
+    else if (hi > lo) {
+#ifdef __ANDROID__
+        madvise(PTR(lo), hi - lo, MADV_DONTNEED);
+#else
         mmap(PTR(lo), hi - lo, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0);
+#endif
+    }
     RET(1);
 }
 void I_kernel32_dll_VirtualProtect(CPU *c) {
@@ -1777,8 +1863,12 @@ void I_kernel32_dll_RaiseException(CPU *c) {
         if (info && (uint32_t)rd64(info) == THREADNAME_INFO_TYPE) {
             const char *name = PTR(rd64(info + 8));
             uint32_t tid = (uint32_t)rd64(info + 16);
-            if (name && (tid == THREADNAME_CALLING_THREAD || tid == rt_thread_id()))
+            if (name && (tid == THREADNAME_CALLING_THREAD || tid == rt_thread_id())) {
                 pthread_setname_np(pthread_self(), name);
+#ifdef __ANDROID__
+                ak_pin_thread_by_name(name);
+#endif
+            }
             rt_log("[win32] thread %u named \"%s\"\n", tid == THREADNAME_CALLING_THREAD ? rt_thread_id() : tid,
                    name ? name : "");
         }

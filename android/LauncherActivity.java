@@ -2,6 +2,16 @@ package com.arkhamrecomp.android;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.drawable.BitmapDrawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
+import android.graphics.drawable.Drawable;
+import android.net.Uri;
+import android.provider.DocumentsContract;
+import java.io.FileOutputStream;
+import java.io.InputStream;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -37,6 +47,13 @@ import java.util.zip.ZipInputStream;
 
 public class LauncherActivity extends Activity {
     private static final int REQ_PICK_DRIVER = 1001;
+    private static final int REQ_PICK_GAME_DIR = 1002;
+    private static final int REQ_PICK_BG = 1003;
+    private static final String KEY_GAME_DIR = "selected_game_dir";
+    private static final String DEFAULT_GAME_DIR = "/storage/emulated/0/Download/1DM/Compressed/Batman-AK-SteamRIP.com/game";
+    private static final String BG_PATH = "/storage/emulated/0/Download/ArkhamKnightRecomp/bg.jpg";
+    private TextView gameDirStatus;
+    private ScrollView mainScroll;
     private static final String PREFS = "arkham_launcher";
     private static final String KEY_DRIVER = "selected_driver_id";
     private static final String KEY_RES = "selected_res_idx";
@@ -75,7 +92,8 @@ public class LauncherActivity extends Activity {
         super.onCreate(savedInstanceState);
 
         ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(Color.parseColor("#0D1117"));
+        mainScroll = scroll;
+        applyBatcomputerBg();
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -136,6 +154,31 @@ public class LauncherActivity extends Activity {
         styleSpinner(resSpinner, KEY_RES);
         root.addView(resSpinner);
 
+        // --- Game Folder Picker & Custom Wallpaper ---
+        root.addView(makeLabel("STORAGE // GAME DIRECTORY"));
+        gameDirStatus = new TextView(this);
+        gameDirStatus.setTextSize(12);
+        gameDirStatus.setPadding(24, 18, 24, 18);
+        gameDirStatus.setBackground(makeMetallicBox(0xCC0A1018, 0xFF1E3246, 10));
+        root.addView(gameDirStatus);
+        updateGameDirLabel();
+
+        Button pickDirBtn = makeButton("CHOOSE GAME FOLDER", "#1F6FEB");
+        pickDirBtn.setOnClickListener(v -> {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+            startActivityForResult(i, REQ_PICK_GAME_DIR);
+        });
+        root.addView(pickDirBtn);
+
+        Button pickBgBtn = makeButton("SET BATMAN WALLPAPER", "#1F6FEB");
+        pickBgBtn.setOnClickListener(v -> {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("image/*");
+            startActivityForResult(i, REQ_PICK_BG);
+        });
+        root.addView(pickBgBtn);
+
         // --- FPS Cap ---
         root.addView(makeLabel("FPS Limit (DXVK_FRAME_RATE)"));
         int[] caps = {0, 20, 30, 40, 45, 60, 90, 120, 240};
@@ -152,7 +195,7 @@ public class LauncherActivity extends Activity {
         // --- Custom Env Vars ---
         root.addView(makeLabel("Custom Env Variables (DXVK / Turnip, KEY=VALUE)"));
         envEdit = new EditText(this);
-        envEdit.setBackgroundColor(Color.parseColor("#161B22"));
+        envEdit.setBackground(makeMetallicBox(0xCC0C121B, 0xFF23384D, 10));
         envEdit.setTextColor(Color.parseColor("#E6EDF3"));
         envEdit.setHintTextColor(Color.parseColor("#484F58"));
         envEdit.setHint("KEY=VALUE (one per line), e.g. TU_DEBUG=noconform");
@@ -228,7 +271,7 @@ public class LauncherActivity extends Activity {
 
     private Spinner makeSpinner() {
         Spinner sp = new Spinner(this);
-        sp.setBackgroundColor(Color.parseColor("#161B22"));
+        sp.setBackground(makeMetallicBox(0xCC0C121B, 0xFF23384D, 10));
         sp.setPadding(16, 16, 16, 16);
         return sp;
     }
@@ -247,7 +290,12 @@ public class LauncherActivity extends Activity {
         Button b = new Button(this);
         b.setText(text);
         b.setTextColor(Color.WHITE);
-        b.setBackgroundColor(Color.parseColor(hexColor));
+        int fill = Color.parseColor(hexColor);
+        int border = 0xFF38BDF8;
+        if (hexColor.equalsIgnoreCase("#238636")) { fill = 0xE60B2938; border = 0xFF38BDF8; }
+        else if (hexColor.equalsIgnoreCase("#1F6FEB")) { fill = 0xCC111926; border = 0xFF38BDF8; }
+        else if (hexColor.equalsIgnoreCase("#DA3633")) { fill = 0xCC241218; border = 0xFFEF4444; }
+        b.setBackground(makeMetallicBox(fill, border, 10));
         b.setGravity(Gravity.CENTER);
         b.setAllCaps(false);
         return b;
@@ -310,6 +358,27 @@ public class LauncherActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_PICK_GAME_DIR && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            String p = treeUriToPath(data.getData());
+            if (p != null && !p.isEmpty()) {
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_GAME_DIR, p).apply();
+                updateGameDirLabel();
+            }
+            return;
+        }
+        if (requestCode == REQ_PICK_BG && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            try {
+                java.io.File out = new java.io.File(BG_PATH);
+                if (out.getParentFile() != null) out.getParentFile().mkdirs();
+                try (InputStream in = getContentResolver().openInputStream(data.getData());
+                     FileOutputStream fos = new FileOutputStream(out)) {
+                    byte[] buf = new byte[16384]; int n;
+                    while ((n = in.read(buf)) > 0) fos.write(buf, 0, n);
+                }
+                applyBatcomputerBg();
+            } catch (Exception ignored) {}
+            return;
+        }
         if (requestCode == REQ_PICK_DRIVER && resultCode == RESULT_OK && data != null && data.getData() != null) {
             importDriverZip(data.getData());
         }
@@ -371,6 +440,7 @@ public class LauncherActivity extends Activity {
         FpsItem f = (fPos >= 0 && fPos < fpsList.size()) ? fpsList.get(fPos) : fpsList.get(0);
 
         Intent intent = new Intent(this, ArkhamActivity.class);
+        intent.putExtra("game_dir", getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_GAME_DIR, DEFAULT_GAME_DIR));
         if (d.dir != null && d.libName != null) {
             intent.putExtra("driver_dir", d.dir);
             intent.putExtra("driver_name", d.libName);
@@ -395,5 +465,60 @@ public class LauncherActivity extends Activity {
         if (f == null || !f.exists()) return;
         if (f.isDirectory()) { File[] c = f.listFiles(); if (c != null) for (File x : c) deleteRecursive(x); }
         f.delete();
+    }
+
+    private GradientDrawable makeMetallicBox(int fillArgb, int strokeArgb, int radiusDp) {
+        GradientDrawable gd = new GradientDrawable();
+        gd.setColor(fillArgb);
+        gd.setCornerRadius(radiusDp * getResources().getDisplayMetrics().density);
+        gd.setStroke((int) Math.max(1, getResources().getDisplayMetrics().density), strokeArgb);
+        return gd;
+    }
+
+    private void applyBatcomputerBg() {
+        if (mainScroll == null) return;
+        java.io.File f = new java.io.File(BG_PATH);
+        if (f.exists()) {
+            try {
+                Bitmap bmp = BitmapFactory.decodeFile(f.getAbsolutePath());
+                if (bmp != null) {
+                    BitmapDrawable bd = new BitmapDrawable(getResources(), bmp);
+                    GradientDrawable scrim = new GradientDrawable(
+                        GradientDrawable.Orientation.TOP_BOTTOM,
+                        new int[]{0xC805080E, 0xE6060A12}
+                    );
+                    mainScroll.setBackground(new LayerDrawable(new Drawable[]{bd, scrim}));
+                    return;
+                }
+            } catch (Exception ignored) {}
+        }
+        GradientDrawable grad = new GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            new int[]{0xFF060A12, 0xFF0B1320, 0xFF05080E}
+        );
+        mainScroll.setBackground(grad);
+    }
+
+    private void updateGameDirLabel() {
+        if (gameDirStatus == null) return;
+        String dir = getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_GAME_DIR, DEFAULT_GAME_DIR);
+        boolean ok = new java.io.File(dir, "Binaries/Win64/BatmanAK.exe").exists();
+        gameDirStatus.setText((ok ? "FOUND: " : "MISSING BatmanAK.exe: ") + dir);
+        gameDirStatus.setTextColor(ok ? 0xFF38BDF8 : 0xFFF59E0B);
+    }
+
+    private String treeUriToPath(Uri uri) {
+        try {
+            String docId = DocumentsContract.getTreeDocumentId(uri);
+            int colon = docId.indexOf(':');
+            String vol = colon >= 0 ? docId.substring(0, colon) : docId;
+            String rel = colon >= 0 ? docId.substring(colon + 1) : "";
+            if ("primary".equalsIgnoreCase(vol)) {
+                return rel.isEmpty() ? "/storage/emulated/0" : "/storage/emulated/0/" + rel;
+            }
+            return rel.isEmpty() ? "/storage/" + vol : "/storage/" + vol + "/" + rel;
+        } catch (Exception e) {
+            return null;
+        }
     }
 }
