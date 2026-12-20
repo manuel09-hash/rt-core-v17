@@ -2,28 +2,25 @@ package com.arkhamrecomp.android;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
-import android.graphics.drawable.BitmapDrawable;
-import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.LayerDrawable;
-import android.graphics.drawable.Drawable;
-import android.net.Uri;
-import android.provider.DocumentsContract;
-import java.io.FileOutputStream;
-import java.io.InputStream;
-import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.BitmapDrawable;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.provider.DocumentsContract;
 import android.provider.Settings;
-import android.text.InputType;
-import android.util.DisplayMetrics;
 import android.view.Gravity;
 import android.view.View;
+import android.view.Window;
+import android.view.WindowManager;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
@@ -33,8 +30,9 @@ import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
+
 import org.json.JSONObject;
-import java.io.BufferedInputStream;
+
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
@@ -49,289 +47,409 @@ public class LauncherActivity extends Activity {
     private static final int REQ_PICK_DRIVER = 1001;
     private static final int REQ_PICK_GAME_DIR = 1002;
     private static final int REQ_PICK_BG = 1003;
-    private static final String KEY_GAME_DIR = "selected_game_dir";
-    private static final String DEFAULT_GAME_DIR = "/storage/emulated/0/Download/1DM/Compressed/Batman-AK-SteamRIP.com/game";
-    private static final String BG_PATH = "/storage/emulated/0/Download/ArkhamKnightRecomp/bg.jpg";
-    private TextView gameDirStatus;
-    private ScrollView mainScroll;
+
     private static final String PREFS = "arkham_launcher";
     private static final String KEY_DRIVER = "selected_driver_id";
     private static final String KEY_RES = "selected_res_idx";
     private static final String KEY_FPS = "selected_fps_idx";
     private static final String KEY_ENV = "custom_env_vars";
+    private static final String KEY_GAME_DIR = "selected_game_dir";
+
+    private static final String DEFAULT_GAME_DIR = "/storage/emulated/0/Download/1DM/Compressed/Batman-AK-SteamRIP.com/game";
+    private static final String BG_PATH = "/storage/emulated/0/Download/ArkhamKnightRecomp/bg.jpg";
 
     private static class DriverItem {
-        String id, label, dir, libName;
-        DriverItem(String id, String label, String dir, String libName) {
-            this.id = id; this.label = label; this.dir = dir; this.libName = libName;
+        final String id, label, dir, lib;
+        DriverItem(String id, String label, String dir, String lib) {
+            this.id = id; this.label = label; this.dir = dir; this.lib = lib;
         }
         @Override public String toString() { return label; }
     }
 
     private static class ResItem {
-        String label; int w, h;
+        final String label; final int w, h;
         ResItem(String label, int w, int h) { this.label = label; this.w = w; this.h = h; }
         @Override public String toString() { return label; }
     }
 
     private static class FpsItem {
-        String label; int fps;
-        FpsItem(String label, int fps) { this.label = label; this.fps = fps; }
+        final String label; final int cap;
+        FpsItem(String label, int cap) { this.label = label; this.cap = cap; }
         @Override public String toString() { return label; }
     }
 
+    private ScrollView mainScroll;
     private Spinner driverSpinner, resSpinner, fpsSpinner;
+    private TextView pillExe, pillDriver, gameDirShort, envToggle;
     private EditText envEdit;
-    private TextView statusText;
-    private List<DriverItem> drivers = new ArrayList<>();
-    private List<ResItem> resList = new ArrayList<>();
-    private List<FpsItem> fpsList = new ArrayList<>();
+    private boolean envExpanded = false;
+
+    private final List<DriverItem> drivers = new ArrayList<>();
+    private final List<ResItem> resList = new ArrayList<>();
+    private final List<FpsItem> fpsList = new ArrayList<>();
+
+    private int dp(int v) {
+        return (int) (v * getResources().getDisplayMetrics().density);
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        requestWindowFeature(Window.FEATURE_NO_TITLE);
+        getWindow().setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN, WindowManager.LayoutParams.FLAG_FULLSCREEN);
 
-        ScrollView scroll = new ScrollView(this);
-        mainScroll = scroll;
+        if (Build.VERSION.SDK_INT >= 30 && !Environment.isExternalStorageManager()) {
+            try {
+                Intent i = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                        Uri.parse("package:" + getPackageName()));
+                startActivity(i);
+            } catch (Exception ignored) {}
+        }
+
+        mainScroll = new ScrollView(this);
+        mainScroll.setFillViewport(true);
         applyBatcomputerBg();
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(48, 56, 48, 64);
-        scroll.addView(root);
+        root.setPadding(dp(18), dp(26), dp(18), dp(22));
+        mainScroll.addView(root);
 
+        // --- Header: Arkham Knight Recomp (White) + by ManV Project (Cyan) ---
         TextView title = new TextView(this);
-        title.setText("BATMAN: ARKHAM KNIGHT RECOMP");
-        title.setTextColor(Color.parseColor("#E6EDF3"));
-        title.setTextSize(21);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setText("Arkham Knight Recomp");
+        title.setTextColor(Color.WHITE);
+        title.setTextSize(26);
+        title.setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD));
+        title.setShadowLayer(8, 0, 2, 0xCC000000);
         root.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText("Native Android ARM64 + DXVK Vulkan Launcher");
-        sub.setTextColor(Color.parseColor("#8B949E"));
-        sub.setTextSize(13);
-        sub.setPadding(0, 6, 0, 28);
+        sub.setText("by ManV Project");
+        sub.setTextColor(0xFF38BDF8);
+        sub.setTextSize(12);
+        sub.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        sub.setPadding(0, dp(2), 0, dp(12));
         root.addView(sub);
 
-        // --- GPU Driver ---
-        root.addView(makeLabel("GPU Vulkan Driver (Adreno / Turnip)"));
-        driverSpinner = makeSpinner();
-        root.addView(driverSpinner);
+        // --- Compact Status Pills ---
+        LinearLayout pillRow = new LinearLayout(this);
+        pillRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams pillRowLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        pillRowLp.bottomMargin = dp(14);
+        root.addView(pillRow, pillRowLp);
 
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setPadding(0, 16, 0, 8);
-        root.addView(row);
+        pillExe = makePill("EXE: CHECKING", 0xFF38BDF8);
+        pillDriver = makePill("DRV: SYSTEM", 0xFF38BDF8);
+        LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        pLp.rightMargin = dp(8);
+        pillRow.addView(pillExe, pLp);
+        pillRow.addView(pillDriver);
 
-        Button importBtn = makeButton("+ Import Turnip (.zip)", "#238636");
-        LinearLayout.LayoutParams lp1 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        lp1.setMargins(0, 0, 12, 0);
-        importBtn.setLayoutParams(lp1);
-        importBtn.setOnClickListener(v -> pickDriverZip());
-        row.addView(importBtn);
+        // --- Card 1: GPU Driver ---
+        LinearLayout drvCard = makeGlassCard();
+        drvCard.addView(makeSectionLabel("GPU DRIVER"));
+        driverSpinner = makeGlassSpinner();
+        drvCard.addView(driverSpinner);
 
-        Button delBtn = makeButton("Remove", "#DA3633");
-        delBtn.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.5f));
-        delBtn.setOnClickListener(v -> removeSelectedDriver());
-        row.addView(delBtn);
+        LinearLayout drvBtns = new LinearLayout(this);
+        drvBtns.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams dbLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        dbLp.topMargin = dp(8);
+        drvCard.addView(drvBtns, dbLp);
 
-        statusText = new TextView(this);
-        statusText.setTextColor(Color.parseColor("#8B949E"));
-        statusText.setTextSize(12);
-        statusText.setPadding(0, 6, 0, 20);
-        root.addView(statusText);
+        Button impBtn = makeGlassButton("+ IMPORT TURNIP ZIP", 0x3338BDF8, 0xCC38BDF8, Color.WHITE);
+        impBtn.setOnClickListener(v -> {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("application/zip");
+            startActivityForResult(i, REQ_PICK_DRIVER);
+        });
+        LinearLayout.LayoutParams halfL = new LinearLayout.LayoutParams(0, dp(38), 1.4f);
+        halfL.rightMargin = dp(6);
+        drvBtns.addView(impBtn, halfL);
 
-        // --- Virtual Resolution ---
-        root.addView(makeLabel("Virtual Resolution (No .ini edit)"));
-        buildResList();
-        resSpinner = makeSpinner();
-        ArrayAdapter<ResItem> resAd = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, resList);
-        resAd.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        resSpinner.setAdapter(resAd);
-        int savedRes = getSharedPreferences(PREFS, MODE_PRIVATE).getInt(KEY_RES, 4); // default 540p
-        if (savedRes >= 0 && savedRes < resList.size()) resSpinner.setSelection(savedRes);
-        styleSpinner(resSpinner, KEY_RES);
-        root.addView(resSpinner);
+        Button remBtn = makeGlassButton("REMOVE", 0x33EF4444, 0xBBEf4444, 0xFFFCA5A5);
+        remBtn.setOnClickListener(v -> removeSelectedDriver());
+        LinearLayout.LayoutParams halfR = new LinearLayout.LayoutParams(0, dp(38), 0.8f);
+        drvBtns.addView(remBtn, halfR);
+        root.addView(drvCard);
 
-        // --- Game Folder Picker & Custom Wallpaper ---
-        root.addView(makeLabel("STORAGE // GAME DIRECTORY"));
-        gameDirStatus = new TextView(this);
-        gameDirStatus.setTextSize(12);
-        gameDirStatus.setPadding(24, 18, 24, 18);
-        gameDirStatus.setBackground(makeMetallicBox(0xCC0A1018, 0xFF1E3246, 10));
-        root.addView(gameDirStatus);
-        updateGameDirLabel();
+        // --- Row 2 (2-Column Grid): Resolution | FPS Limit ---
+        LinearLayout grid1 = new LinearLayout(this);
+        grid1.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams gLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        gLp.bottomMargin = dp(10);
+        root.addView(grid1, gLp);
 
-        Button pickDirBtn = makeButton("CHOOSE GAME FOLDER", "#1F6FEB");
-        pickDirBtn.setOnClickListener(v -> {
+        LinearLayout resCard = makeGlassCardNoMargin();
+        resCard.addView(makeSectionLabel("RESOLUTION"));
+        resList.add(new ResItem("240p (426x240)", 426, 240));
+        resList.add(new ResItem("360p (640x360)", 640, 360));
+        resList.add(new ResItem("480p (854x480)", 854, 480));
+        resList.add(new ResItem("540p (960x540)", 960, 540));
+        resList.add(new ResItem("720p (1280x720)", 1280, 720));
+        resList.add(new ResItem("900p (1600x900)", 1600, 900));
+        resList.add(new ResItem("1080p (1920x1080)", 1920, 1080));
+        resList.add(new ResItem("Native (Device)", 0, 0));
+        resSpinner = makeGlassSpinner();
+        setupSpinner(resSpinner, resList, KEY_RES, 3);
+        resCard.addView(resSpinner);
+
+        LinearLayout fpsCard = makeGlassCardNoMargin();
+        fpsCard.addView(makeSectionLabel("FPS LIMIT"));
+        int[] caps = {0, 20, 30, 40, 45, 60, 90, 120};
+        for (int c : caps) fpsList.add(new FpsItem(c == 0 ? "Unlimited" : c + " FPS", c));
+        fpsSpinner = makeGlassSpinner();
+        setupSpinner(fpsSpinner, fpsList, KEY_FPS, 0);
+        fpsCard.addView(fpsSpinner);
+
+        LinearLayout.LayoutParams colL = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        colL.rightMargin = dp(8);
+        LinearLayout.LayoutParams colR = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        grid1.addView(resCard, colL);
+        grid1.addView(fpsCard, colR);
+
+        // --- Row 3 (2-Column Grid): Game Folder | Wallpaper ---
+        LinearLayout grid2 = new LinearLayout(this);
+        grid2.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams g2Lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        g2Lp.bottomMargin = dp(10);
+        root.addView(grid2, g2Lp);
+
+        LinearLayout dirCard = makeGlassCardNoMargin();
+        dirCard.addView(makeSectionLabel("GAME FOLDER"));
+        gameDirShort = new TextView(this);
+        gameDirShort.setTextSize(10);
+        gameDirShort.setTextColor(0xFFBAE6FD);
+        gameDirShort.setSingleLine(true);
+        gameDirShort.setPadding(0, 0, 0, dp(6));
+        dirCard.addView(gameDirShort);
+        Button dirBtn = makeGlassButton("BROWSE FOLDER", 0x2B38BDF8, 0xAA38BDF8, Color.WHITE);
+        dirBtn.setOnClickListener(v -> {
             Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
             startActivityForResult(i, REQ_PICK_GAME_DIR);
         });
-        root.addView(pickDirBtn);
+        dirCard.addView(dirBtn, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(36)));
 
-        Button pickBgBtn = makeButton("SET BATMAN WALLPAPER", "#1F6FEB");
-        pickBgBtn.setOnClickListener(v -> {
+        LinearLayout bgCard = makeGlassCardNoMargin();
+        bgCard.addView(makeSectionLabel("BACKGROUND"));
+        TextView bgHint = new TextView(this);
+        bgHint.setText("Custom Wallpaper");
+        bgHint.setTextSize(10);
+        bgHint.setTextColor(0xFFBAE6FD);
+        bgHint.setPadding(0, 0, 0, dp(6));
+        bgCard.addView(bgHint);
+        Button bgBtn = makeGlassButton("SET WALLPAPER", 0x2B38BDF8, 0xAA38BDF8, Color.WHITE);
+        bgBtn.setOnClickListener(v -> {
             Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             i.addCategory(Intent.CATEGORY_OPENABLE);
             i.setType("image/*");
             startActivityForResult(i, REQ_PICK_BG);
         });
-        root.addView(pickBgBtn);
+        bgCard.addView(bgBtn, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(36)));
 
-        // --- FPS Cap ---
-        root.addView(makeLabel("FPS Limit (DXVK_FRAME_RATE)"));
-        int[] caps = {0, 20, 30, 40, 45, 60, 90, 120, 240};
-        for (int c : caps) fpsList.add(new FpsItem(c == 0 ? "Unlimited" : c + " FPS", c));
-        fpsSpinner = makeSpinner();
-        ArrayAdapter<FpsItem> fpsAd = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, fpsList);
-        fpsAd.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        fpsSpinner.setAdapter(fpsAd);
-        int savedFps = getSharedPreferences(PREFS, MODE_PRIVATE).getInt(KEY_FPS, 0);
-        if (savedFps >= 0 && savedFps < fpsList.size()) fpsSpinner.setSelection(savedFps);
-        styleSpinner(fpsSpinner, KEY_FPS);
-        root.addView(fpsSpinner);
+        grid2.addView(dirCard, colL);
+        grid2.addView(bgCard, colR);
 
-        // --- Custom Env Vars ---
-        root.addView(makeLabel("Custom Env Variables (DXVK / Turnip, KEY=VALUE)"));
+        // --- Collapsible Custom Env Vars Card ---
+        LinearLayout envCard = makeGlassCard();
+        envToggle = new TextView(this);
+        envToggle.setText("ENV VARS (OPTIONAL)  ▸");
+        envToggle.setTextColor(0xFF38BDF8);
+        envToggle.setTextSize(11);
+        envToggle.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        envToggle.setPadding(0, dp(2), 0, dp(2));
+        envCard.addView(envToggle);
+
         envEdit = new EditText(this);
-        envEdit.setBackground(makeMetallicBox(0xCC0C121B, 0xFF23384D, 10));
-        envEdit.setTextColor(Color.parseColor("#E6EDF3"));
-        envEdit.setHintTextColor(Color.parseColor("#484F58"));
-        envEdit.setHint("KEY=VALUE (one per line), e.g. TU_DEBUG=noconform");
-        envEdit.setTextSize(13);
+        envEdit.setHint("KEY=VALUE (one per line)");
+        envEdit.setHintTextColor(0x8894A3B8);
+        envEdit.setTextColor(Color.WHITE);
+        envEdit.setTextSize(12);
         envEdit.setTypeface(Typeface.MONOSPACE);
         envEdit.setMinLines(3);
         envEdit.setGravity(Gravity.TOP | Gravity.START);
-        envEdit.setPadding(20, 18, 20, 18);
-        envEdit.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        envEdit.setText(getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_ENV, ""));
-        LinearLayout.LayoutParams envLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        envLp.setMargins(0, 0, 0, 28);
-        envEdit.setLayoutParams(envLp);
-        root.addView(envEdit);
+        envEdit.setPadding(dp(10), dp(8), dp(10), dp(8));
+        envEdit.setBackground(makeGlassBox(0x44060D18, 0x6638BDF8, 8));
+        String savedEnv = getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_ENV, "");
+        envEdit.setText(savedEnv);
+        envEdit.setVisibility(View.GONE);
+        LinearLayout.LayoutParams evLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        evLp.topMargin = dp(8);
+        envCard.addView(envEdit, evLp);
 
-        Button launchBtn = makeButton("LAUNCH GAME", "#1F6FEB");
-        launchBtn.setTextSize(17);
-        launchBtn.setPadding(24, 34, 24, 34);
-        launchBtn.setOnClickListener(v -> launchGame());
-        root.addView(launchBtn);
-
-        setContentView(scroll);
-
-        driverSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override
-            public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
-                if (view instanceof TextView) ((TextView) view).setTextColor(Color.parseColor("#E6EDF3"));
-                if (pos >= 0 && pos < drivers.size()) {
-                    DriverItem d = drivers.get(pos);
-                    getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_DRIVER, d.id).apply();
-                    statusText.setText(d.dir == null ? "Active: System Default libvulkan.so" : "Active: " + d.label + " (" + d.libName + ")");
-                }
-            }
-            @Override public void onNothingSelected(AdapterView<?> parent) {}
+        envToggle.setOnClickListener(v -> {
+            envExpanded = !envExpanded;
+            envEdit.setVisibility(envExpanded ? View.VISIBLE : View.GONE);
+            envToggle.setText(envExpanded ? "ENV VARS (OPTIONAL)  ▾" : "ENV VARS (OPTIONAL)  ▸");
         });
+        root.addView(envCard);
 
+        // --- Glowing Launch Button ---
+        Button launchBtn = makeGlassButton("▶  LAUNCH ARKHAM KNIGHT", 0x660EA5E9, 0xFF38BDF8, Color.WHITE);
+        launchBtn.setTextSize(15);
+        launchBtn.setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD));
+        launchBtn.setOnClickListener(v -> launchGame());
+        LinearLayout.LayoutParams lLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(52));
+        lLp.topMargin = dp(6);
+        root.addView(launchBtn, lLp);
+
+        setContentView(mainScroll);
         refreshDrivers();
-        checkStoragePermission();
+        updateGameDirStatus();
     }
 
-    private void buildResList() {
-        DisplayMetrics dm = new DisplayMetrics();
-        getWindowManager().getDefaultDisplay().getRealMetrics(dm);
-        int natW = Math.max(dm.widthPixels, dm.heightPixels);
-        int natH = Math.min(dm.widthPixels, dm.heightPixels);
-        if (natW < 640 || natH < 360) { natW = 2400; natH = 1080; }
-        double aspect = (double) natW / (double) natH;
-
-        int[] heights = {240, 272, 360, 480, 540, 600, 720, 900, 1080};
-        for (int h : heights) {
-            int ah = ((h + 8) / 16) * 16;
-            int aw = (((int) Math.round(ah * aspect) + 8) / 16) * 16;
-            resList.add(new ResItem(h + "p  (" + aw + "x" + ah + ")", aw, ah));
-        }
-        resList.add(new ResItem("Native  (" + natW + "x" + natH + ")", natW, natH));
-        int[] hi = {1440, 2160};
-        for (int h : hi) {
-            int aw = (((int) Math.round(h * aspect) + 8) / 16) * 16;
-            String tag = h == 2160 ? "4K (2160p)" : "1440p";
-            resList.add(new ResItem(tag + "  (" + aw + "x" + h + ")", aw, h));
-        }
+    private GradientDrawable makeGlassBox(int fillArgb, int strokeArgb, int radiusDp) {
+        GradientDrawable gd = new GradientDrawable();
+        gd.setColor(fillArgb);
+        gd.setCornerRadius(dp(radiusDp));
+        gd.setStroke(Math.max(1, dp(1)), strokeArgb);
+        return gd;
     }
 
-    private TextView makeLabel(String txt) {
+    private LinearLayout makeGlassCard() {
+        LinearLayout ll = makeGlassCardNoMargin();
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(10);
+        ll.setLayoutParams(lp);
+        return ll;
+    }
+
+    private LinearLayout makeGlassCardNoMargin() {
+        LinearLayout ll = new LinearLayout(this);
+        ll.setOrientation(LinearLayout.VERTICAL);
+        ll.setPadding(dp(12), dp(10), dp(12), dp(10));
+        ll.setBackground(makeGlassBox(0x380A192F, 0x7738BDF8, 12));
+        return ll;
+    }
+
+    private TextView makeSectionLabel(String txt) {
         TextView tv = new TextView(this);
         tv.setText(txt);
-        tv.setTextColor(Color.parseColor("#C9D1D9"));
-        tv.setTextSize(14);
-        tv.setTypeface(Typeface.DEFAULT_BOLD);
-        tv.setPadding(0, 12, 0, 10);
+        tv.setTextColor(0xFF38BDF8);
+        tv.setTextSize(10);
+        tv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        tv.setPadding(0, 0, 0, dp(6));
         return tv;
     }
 
-    private Spinner makeSpinner() {
+    private TextView makePill(String txt, int strokeColor) {
+        TextView tv = new TextView(this);
+        tv.setText(txt);
+        tv.setTextColor(Color.WHITE);
+        tv.setTextSize(10);
+        tv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        tv.setPadding(dp(10), dp(4), dp(10), dp(4));
+        tv.setBackground(makeGlassBox(0x440A192F, strokeColor, 20));
+        return tv;
+    }
+
+    private Spinner makeGlassSpinner() {
         Spinner sp = new Spinner(this);
-        sp.setBackground(makeMetallicBox(0xCC0C121B, 0xFF23384D, 10));
-        sp.setPadding(16, 16, 16, 16);
+        sp.setBackground(makeGlassBox(0x3338BDF8, 0x8838BDF8, 8));
+        sp.setPadding(dp(6), dp(2), dp(6), dp(2));
         return sp;
     }
 
-    private void styleSpinner(Spinner sp, final String prefKey) {
+    private Button makeGlassButton(String text, int fillArgb, int strokeArgb, int textColor) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setTextColor(textColor);
+        b.setTextSize(11);
+        b.setAllCaps(false);
+        b.setPadding(dp(10), 0, dp(10), 0);
+        b.setBackground(makeGlassBox(fillArgb, strokeArgb, 9));
+        return b;
+    }
+
+    private <T> void setupSpinner(Spinner sp, List<T> list, String prefKey, int defIdx) {
+        ArrayAdapter<T> ad = new ArrayAdapter<T>(this, android.R.layout.simple_spinner_item, list) {
+            @Override
+            public View getView(int position, View convertView, android.view.ViewGroup parent) {
+                TextView tv = (TextView) super.getView(position, convertView, parent);
+                tv.setTextColor(Color.WHITE);
+                tv.setTextSize(12);
+                return tv;
+            }
+            @Override
+            public View getDropDownView(int position, View convertView, android.view.ViewGroup parent) {
+                TextView tv = (TextView) super.getDropDownView(position, convertView, parent);
+                tv.setTextColor(Color.WHITE);
+                tv.setBackgroundColor(0xFF0A1424);
+                tv.setPadding(dp(12), dp(10), dp(12), dp(10));
+                return tv;
+            }
+        };
+        sp.setAdapter(ad);
+        int saved = getSharedPreferences(PREFS, MODE_PRIVATE).getInt(prefKey, defIdx);
+        if (saved >= 0 && saved < list.size()) sp.setSelection(saved);
         sp.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override public void onItemSelected(AdapterView<?> p, View v, int pos, long id) {
-                if (v instanceof TextView) ((TextView) v).setTextColor(Color.parseColor("#E6EDF3"));
                 getSharedPreferences(PREFS, MODE_PRIVATE).edit().putInt(prefKey, pos).apply();
             }
             @Override public void onNothingSelected(AdapterView<?> p) {}
         });
     }
 
-    private Button makeButton(String text, String hexColor) {
-        Button b = new Button(this);
-        b.setText(text);
-        b.setTextColor(Color.WHITE);
-        int fill = Color.parseColor(hexColor);
-        int border = 0xFF38BDF8;
-        if (hexColor.equalsIgnoreCase("#238636")) { fill = 0xE60B2938; border = 0xFF38BDF8; }
-        else if (hexColor.equalsIgnoreCase("#1F6FEB")) { fill = 0xCC111926; border = 0xFF38BDF8; }
-        else if (hexColor.equalsIgnoreCase("#DA3633")) { fill = 0xCC241218; border = 0xFFEF4444; }
-        b.setBackground(makeMetallicBox(fill, border, 10));
-        b.setGravity(Gravity.CENTER);
-        b.setAllCaps(false);
-        return b;
-    }
-
-    private boolean checkStoragePermission() {
-        if (Build.VERSION.SDK_INT >= 30 && !Environment.isExternalStorageManager()) {
-            Toast.makeText(this, "Please grant All Files Access for BatmanAK game files", Toast.LENGTH_LONG).show();
-            Intent intent = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION);
-            intent.setData(Uri.parse("package:" + getPackageName()));
-            startActivity(intent);
-            return false;
+    private void applyBatcomputerBg() {
+        if (mainScroll == null) return;
+        File f = new File(BG_PATH);
+        if (f.exists()) {
+            try {
+                Bitmap bmp = BitmapFactory.decodeFile(f.getAbsolutePath());
+                if (bmp != null) {
+                    BitmapDrawable bd = new BitmapDrawable(getResources(), bmp);
+                    // Light subtle gradient so wallpaper stays clearly visible!
+                    GradientDrawable scrim = new GradientDrawable(
+                            GradientDrawable.Orientation.TOP_BOTTOM,
+                            new int[]{0x44040810, 0x77040810}
+                    );
+                    mainScroll.setBackground(new LayerDrawable(new Drawable[]{bd, scrim}));
+                    return;
+                }
+            } catch (Exception ignored) {}
         }
-        return true;
+        GradientDrawable grad = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0xFF050A14, 0xFF0B192C, 0xFF040810}
+        );
+        mainScroll.setBackground(grad);
     }
 
-    private File getDriversRoot() {
-        File dir = new File(getFilesDir(), "drivers");
-        if (!dir.exists()) dir.mkdirs();
-        return dir;
+    private void updateGameDirStatus() {
+        String dir = getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_GAME_DIR, DEFAULT_GAME_DIR);
+        boolean ok = new File(dir, "Binaries/Win64/BatmanAK.exe").exists();
+        pillExe.setText(ok ? "EXE: FOUND" : "EXE: MISSING");
+        pillExe.setBackground(makeGlassBox(ok ? 0x440B2938 : 0x443B1F0B, ok ? 0xFF38BDF8 : 0xFFF59E0B, 20));
+        int slash = dir.lastIndexOf('/');
+        gameDirShort.setText(slash >= 0 ? ".../" + dir.substring(slash + 1) : dir);
     }
 
     private void refreshDrivers() {
         drivers.clear();
-        drivers.add(new DriverItem("system", "System Default (Qualcomm / Stock)", null, null));
-        File[] subdirs = getDriversRoot().listFiles();
-        if (subdirs != null) {
-            for (File d : subdirs) {
+        drivers.add(new DriverItem("system", "System Default (Qualcomm)", null, null));
+        File dir = new File(getFilesDir(), "drivers");
+        File[] list = dir.listFiles();
+        if (list != null) {
+            for (File d : list) {
                 if (!d.isDirectory()) continue;
-                String name = d.getName(), libName = null;
+                String name = d.getName();
+                String libName = null;
                 File meta = new File(d, "meta.json");
                 if (meta.exists()) {
                     try {
-                        JSONObject j = new JSONObject(readText(meta));
-                        if (j.has("name")) name = j.getString("name");
-                        if (j.has("libraryName")) libName = j.getString("libraryName");
+                        JSONObject o = new JSONObject(readFileStr(meta));
+                        if (o.has("name")) name = o.getString("name");
+                        if (o.has("libraryName")) libName = o.getString("libraryName");
                     } catch (Exception ignored) {}
                 }
                 if (libName == null) {
@@ -341,118 +459,62 @@ public class LauncherActivity extends Activity {
                 if (libName != null) drivers.add(new DriverItem(d.getName(), name, d.getAbsolutePath() + "/", libName));
             }
         }
-        ArrayAdapter<DriverItem> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, drivers);
-        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        ArrayAdapter<DriverItem> adapter = new ArrayAdapter<DriverItem>(this, android.R.layout.simple_spinner_item, drivers) {
+            @Override
+            public View getView(int position, View convertView, android.view.ViewGroup parent) {
+                TextView tv = (TextView) super.getView(position, convertView, parent);
+                tv.setTextColor(Color.WHITE);
+                tv.setTextSize(12);
+                return tv;
+            }
+            @Override
+            public View getDropDownView(int position, View convertView, android.view.ViewGroup parent) {
+                TextView tv = (TextView) super.getDropDownView(position, convertView, parent);
+                tv.setTextColor(Color.WHITE);
+                tv.setBackgroundColor(0xFF0A1424);
+                tv.setPadding(dp(12), dp(10), dp(12), dp(10));
+                return tv;
+            }
+        };
         driverSpinner.setAdapter(adapter);
         String saved = getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_DRIVER, "system");
-        for (int i = 0; i < drivers.size(); i++) if (drivers.get(i).id.equals(saved)) { driverSpinner.setSelection(i); break; }
-    }
-
-    private void pickDriverZip() {
-        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-        intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.setType("*/*");
-        startActivityForResult(intent, REQ_PICK_DRIVER);
-    }
-
-    @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == REQ_PICK_GAME_DIR && resultCode == RESULT_OK && data != null && data.getData() != null) {
-            String p = treeUriToPath(data.getData());
-            if (p != null && !p.isEmpty()) {
-                getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_GAME_DIR, p).apply();
-                updateGameDirLabel();
-            }
-            return;
+        for (int i = 0; i < drivers.size(); i++) {
+            if (drivers.get(i).id.equals(saved)) { driverSpinner.setSelection(i); break; }
         }
-        if (requestCode == REQ_PICK_BG && resultCode == RESULT_OK && data != null && data.getData() != null) {
-            try {
-                java.io.File out = new java.io.File(BG_PATH);
-                if (out.getParentFile() != null) out.getParentFile().mkdirs();
-                try (InputStream in = getContentResolver().openInputStream(data.getData());
-                     FileOutputStream fos = new FileOutputStream(out)) {
-                    byte[] buf = new byte[16384]; int n;
-                    while ((n = in.read(buf)) > 0) fos.write(buf, 0, n);
+        driverSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> p, View v, int pos, long id) {
+                if (pos >= 0 && pos < drivers.size()) {
+                    DriverItem d = drivers.get(pos);
+                    getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_DRIVER, d.id).apply();
+                    String shortLbl = d.label.length() > 18 ? d.label.substring(0, 18) + "…" : d.label;
+                    pillDriver.setText("DRV: " + shortLbl);
                 }
-                applyBatcomputerBg();
-            } catch (Exception ignored) {}
-            return;
-        }
-        if (requestCode == REQ_PICK_DRIVER && resultCode == RESULT_OK && data != null && data.getData() != null) {
-            importDriverZip(data.getData());
-        }
-    }
-
-    private void importDriverZip(Uri uri) {
-        String id = "drv_" + System.currentTimeMillis();
-        File targetDir = new File(getDriversRoot(), id);
-        targetDir.mkdirs();
-        boolean foundSo = false;
-        try (InputStream is = getContentResolver().openInputStream(uri);
-             ZipInputStream zis = new ZipInputStream(new BufferedInputStream(is))) {
-            ZipEntry entry; byte[] buf = new byte[16384];
-            while ((entry = zis.getNextEntry()) != null) {
-                if (entry.isDirectory()) continue;
-                String baseName = new File(entry.getName()).getName();
-                if (baseName.isEmpty()) continue;
-                File out = new File(targetDir, baseName);
-                try (FileOutputStream fos = new FileOutputStream(out)) {
-                    int n; while ((n = zis.read(buf)) > 0) fos.write(buf, 0, n);
-                }
-                if (baseName.endsWith(".so")) { out.setReadable(true, false); out.setExecutable(true, false); foundSo = true; }
             }
-        } catch (Exception e) {
-            deleteRecursive(targetDir);
-            Toast.makeText(this, "Import failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
-            return;
-        }
-        if (!foundSo) {
-            deleteRecursive(targetDir);
-            Toast.makeText(this, "No .so driver found inside zip!", Toast.LENGTH_LONG).show();
-            return;
-        }
-        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_DRIVER, id).apply();
-        refreshDrivers();
-        Toast.makeText(this, "Turnip driver imported!", Toast.LENGTH_SHORT).show();
+            @Override public void onNothingSelected(AdapterView<?> p) {}
+        });
     }
 
     private void removeSelectedDriver() {
         int pos = driverSpinner.getSelectedItemPosition();
-        if (pos <= 0 || pos >= drivers.size()) { Toast.makeText(this, "Cannot remove System Default", Toast.LENGTH_SHORT).show(); return; }
+        if (pos <= 0 || pos >= drivers.size()) {
+            Toast.makeText(this, "Cannot remove System Default", Toast.LENGTH_SHORT).show();
+            return;
+        }
         DriverItem d = drivers.get(pos);
-        deleteRecursive(new File(getDriversRoot(), d.id));
+        deleteRec(new File(getFilesDir(), "drivers/" + d.id));
         getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_DRIVER, "system").apply();
         refreshDrivers();
-        Toast.makeText(this, "Removed " + d.label, Toast.LENGTH_SHORT).show();
     }
 
-    private void launchGame() {
-        if (!checkStoragePermission()) return;
-        String envTxt = envEdit.getText().toString();
-        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_ENV, envTxt).apply();
-
-        int pos = driverSpinner.getSelectedItemPosition();
-        DriverItem d = (pos >= 0 && pos < drivers.size()) ? drivers.get(pos) : drivers.get(0);
-        int rPos = resSpinner.getSelectedItemPosition();
-        ResItem r = (rPos >= 0 && rPos < resList.size()) ? resList.get(rPos) : resList.get(4);
-        int fPos = fpsSpinner.getSelectedItemPosition();
-        FpsItem f = (fPos >= 0 && fPos < fpsList.size()) ? fpsList.get(fPos) : fpsList.get(0);
-
-        Intent intent = new Intent(this, ArkhamActivity.class);
-        intent.putExtra("game_dir", getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_GAME_DIR, DEFAULT_GAME_DIR));
-        if (d.dir != null && d.libName != null) {
-            intent.putExtra("driver_dir", d.dir);
-            intent.putExtra("driver_name", d.libName);
+    private void deleteRec(File f) {
+        if (f.isDirectory()) {
+            File[] c = f.listFiles();
+            if (c != null) for (File x : c) deleteRec(x);
         }
-        intent.putExtra("res_w", r.w);
-        intent.putExtra("res_h", r.h);
-        intent.putExtra("fps_cap", f.fps);
-        intent.putExtra("custom_env", envTxt);
-        startActivity(intent);
+        f.delete();
     }
 
-    private static String readText(File f) throws Exception {
+    private String readFileStr(File f) throws Exception {
         ByteArrayOutputStream bos = new ByteArrayOutputStream();
         try (FileInputStream fis = new FileInputStream(f)) {
             byte[] buf = new byte[4096]; int n;
@@ -461,50 +523,56 @@ public class LauncherActivity extends Activity {
         return bos.toString("UTF-8");
     }
 
-    private static void deleteRecursive(File f) {
-        if (f == null || !f.exists()) return;
-        if (f.isDirectory()) { File[] c = f.listFiles(); if (c != null) for (File x : c) deleteRecursive(x); }
-        f.delete();
-    }
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
+        Uri uri = data.getData();
 
-    private GradientDrawable makeMetallicBox(int fillArgb, int strokeArgb, int radiusDp) {
-        GradientDrawable gd = new GradientDrawable();
-        gd.setColor(fillArgb);
-        gd.setCornerRadius(radiusDp * getResources().getDisplayMetrics().density);
-        gd.setStroke((int) Math.max(1, getResources().getDisplayMetrics().density), strokeArgb);
-        return gd;
-    }
-
-    private void applyBatcomputerBg() {
-        if (mainScroll == null) return;
-        java.io.File f = new java.io.File(BG_PATH);
-        if (f.exists()) {
+        if (requestCode == REQ_PICK_GAME_DIR) {
+            String p = treeUriToPath(uri);
+            if (p != null && !p.isEmpty()) {
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_GAME_DIR, p).apply();
+                updateGameDirStatus();
+            }
+        } else if (requestCode == REQ_PICK_BG) {
             try {
-                Bitmap bmp = BitmapFactory.decodeFile(f.getAbsolutePath());
-                if (bmp != null) {
-                    BitmapDrawable bd = new BitmapDrawable(getResources(), bmp);
-                    GradientDrawable scrim = new GradientDrawable(
-                        GradientDrawable.Orientation.TOP_BOTTOM,
-                        new int[]{0xC805080E, 0xE6060A12}
-                    );
-                    mainScroll.setBackground(new LayerDrawable(new Drawable[]{bd, scrim}));
-                    return;
+                File out = new File(BG_PATH);
+                if (out.getParentFile() != null) out.getParentFile().mkdirs();
+                try (InputStream in = getContentResolver().openInputStream(uri);
+                     FileOutputStream fos = new FileOutputStream(out)) {
+                    byte[] buf = new byte[16384]; int n;
+                    while ((n = in.read(buf)) > 0) fos.write(buf, 0, n);
                 }
-            } catch (Exception ignored) {}
+                applyBatcomputerBg();
+            } catch (Exception e) {
+                Toast.makeText(this, "Wallpaper error: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+            }
+        } else if (requestCode == REQ_PICK_DRIVER) {
+            try {
+                String id = "drv_" + System.currentTimeMillis();
+                File outDir = new File(getFilesDir(), "drivers/" + id);
+                outDir.mkdirs();
+                try (InputStream in = getContentResolver().openInputStream(uri);
+                     ZipInputStream zis = new ZipInputStream(in)) {
+                    ZipEntry ze;
+                    byte[] buf = new byte[16384];
+                    while ((ze = zis.getNextEntry()) != null) {
+                        if (ze.isDirectory()) continue;
+                        File out = new File(outDir, new File(ze.getName()).getName());
+                        try (FileOutputStream fos = new FileOutputStream(out)) {
+                            int n;
+                            while ((n = zis.read(buf)) > 0) fos.write(buf, 0, n);
+                        }
+                    }
+                }
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_DRIVER, id).apply();
+                refreshDrivers();
+                Toast.makeText(this, "Driver imported!", Toast.LENGTH_SHORT).show();
+            } catch (Exception e) {
+                Toast.makeText(this, "Import failed: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+            }
         }
-        GradientDrawable grad = new GradientDrawable(
-            GradientDrawable.Orientation.TOP_BOTTOM,
-            new int[]{0xFF060A12, 0xFF0B1320, 0xFF05080E}
-        );
-        mainScroll.setBackground(grad);
-    }
-
-    private void updateGameDirLabel() {
-        if (gameDirStatus == null) return;
-        String dir = getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_GAME_DIR, DEFAULT_GAME_DIR);
-        boolean ok = new java.io.File(dir, "Binaries/Win64/BatmanAK.exe").exists();
-        gameDirStatus.setText((ok ? "FOUND: " : "MISSING BatmanAK.exe: ") + dir);
-        gameDirStatus.setTextColor(ok ? 0xFF38BDF8 : 0xFFF59E0B);
     }
 
     private String treeUriToPath(Uri uri) {
@@ -520,5 +588,29 @@ public class LauncherActivity extends Activity {
         } catch (Exception e) {
             return null;
         }
+    }
+
+    private void launchGame() {
+        String envTxt = envEdit.getText().toString();
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_ENV, envTxt).apply();
+
+        int dPos = driverSpinner.getSelectedItemPosition();
+        DriverItem d = (dPos >= 0 && dPos < drivers.size()) ? drivers.get(dPos) : drivers.get(0);
+        int rPos = resSpinner.getSelectedItemPosition();
+        ResItem r = (rPos >= 0 && rPos < resList.size()) ? resList.get(rPos) : resList.get(0);
+        int fPos = fpsSpinner.getSelectedItemPosition();
+        FpsItem f = (fPos >= 0 && fPos < fpsList.size()) ? fpsList.get(fPos) : fpsList.get(0);
+
+        Intent intent = new Intent(this, ArkhamActivity.class);
+        intent.putExtra("game_dir", getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_GAME_DIR, DEFAULT_GAME_DIR));
+        if (d.dir != null) {
+            intent.putExtra("driver_dir", d.dir);
+            intent.putExtra("driver_name", d.lib);
+        }
+        intent.putExtra("res_w", r.w);
+        intent.putExtra("res_h", r.h);
+        intent.putExtra("fps_cap", f.cap);
+        intent.putExtra("custom_env", envTxt);
+        startActivity(intent);
     }
 }
