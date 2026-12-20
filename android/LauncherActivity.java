@@ -51,6 +51,7 @@ public class LauncherActivity extends Activity {
     private static final String PREFS = "arkham_launcher";
     private static final String KEY_DRIVER = "selected_driver_id";
     private static final String KEY_RES = "selected_res_idx";
+    private static final String KEY_ASPECT = "selected_aspect_idx";
     private static final String KEY_FPS = "selected_fps_idx";
     private static final String KEY_ENV = "custom_env_vars";
     private static final String KEY_GAME_DIR = "selected_game_dir";
@@ -79,7 +80,7 @@ public class LauncherActivity extends Activity {
     }
 
     private ScrollView mainScroll;
-    private Spinner driverSpinner, resSpinner, fpsSpinner;
+    private Spinner driverSpinner, aspectSpinner, resSpinner, fpsSpinner;
     private TextView pillExe, pillDriver, gameDirShort, envToggle;
     private EditText envEdit;
     private boolean envExpanded = false;
@@ -187,18 +188,28 @@ public class LauncherActivity extends Activity {
         root.addView(grid1, gLp);
 
         LinearLayout resCard = makeGlassCardNoMargin();
-        resCard.addView(makeSectionLabel("RESOLUTION"));
-        resList.add(new ResItem("240p (426x240)", 426, 240));
-        resList.add(new ResItem("360p (640x360)", 640, 360));
-        resList.add(new ResItem("480p (854x480)", 854, 480));
-        resList.add(new ResItem("540p (960x540)", 960, 540));
-        resList.add(new ResItem("720p (1280x720)", 1280, 720));
-        resList.add(new ResItem("900p (1600x900)", 1600, 900));
-        resList.add(new ResItem("1080p (1920x1080)", 1920, 1080));
-        resList.add(new ResItem("Native (Device)", 0, 0));
+        resCard.addView(makeSectionLabel("ASPECT & RESOLUTION"));
+        aspectSpinner = makeGlassSpinner();
+        List<String> aspectModes = new ArrayList<>();
+        aspectModes.add("20:9 (Ultrawide)");
+        aspectModes.add("16:9 (Standard)");
+        aspectModes.add("1:1 (Square)");
+        setupSpinner(aspectSpinner, aspectModes, KEY_ASPECT, 0);
+        resCard.addView(aspectSpinner);
+
         resSpinner = makeGlassSpinner();
-        setupSpinner(resSpinner, resList, KEY_RES, 3);
-        resCard.addView(resSpinner);
+        LinearLayout.LayoutParams rsLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        rsLp.topMargin = dp(6);
+        resCard.addView(resSpinner, rsLp);
+        populateResolutions(getSharedPreferences(PREFS, MODE_PRIVATE).getInt(KEY_ASPECT, 0));
+        aspectSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> p, View v, int pos, long id) {
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit().putInt(KEY_ASPECT, pos).apply();
+                populateResolutions(pos);
+            }
+            @Override public void onNothingSelected(AdapterView<?> p) {}
+        });
 
         LinearLayout fpsCard = makeGlassCardNoMargin();
         fpsCard.addView(makeSectionLabel("FPS LIMIT"));
@@ -612,5 +623,23 @@ public class LauncherActivity extends Activity {
         intent.putExtra("fps_cap", f.cap);
         intent.putExtra("custom_env", envTxt);
         startActivity(intent);
+    }
+
+    private void populateResolutions(int aspectMode) {
+        resList.clear();
+        int[] heights = {240, 360, 480, 540, 720, 900, 1080};
+        for (int h : heights) {
+            int w;
+            if (aspectMode == 0) {
+                w = (((int) Math.round(h * (20.0 / 9.0))) + 15) & ~15;
+            } else if (aspectMode == 2) {
+                w = h;
+            } else {
+                w = (((int) Math.round(h * (16.0 / 9.0))) + 1) & ~1;
+            }
+            resList.add(new ResItem(h + "p (" + w + "x" + h + ")", w, h));
+        }
+        resList.add(new ResItem("Native (Device)", 0, 0));
+        setupSpinner(resSpinner, resList, KEY_RES, 3);
     }
 }

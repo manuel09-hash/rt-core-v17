@@ -135,7 +135,7 @@ static size_t slot_of(uint64_t value, size_t slots) {
 
 static KnownFunction *find_known(uint64_t address) {
     for (size_t slot = slot_of(address, KNOWN_SLOTS);; slot = (slot + 1) & (KNOWN_SLOTS - 1)) {
-        uint64_t there = atomic_load(&known[slot].address);
+        uint64_t there = atomic_load_explicit(&known[slot].address, memory_order_relaxed);
         if (there == address)
             return &known[slot];
         if (!there)
@@ -338,7 +338,7 @@ static void learn_function(uint64_t address, const BridgeMethod *method) {
         abort();
     }
     size_t slot = slot_of(address, KNOWN_SLOTS);
-    while (atomic_load(&known[slot].address))
+    while (atomic_load_explicit(&known[slot].address, memory_order_relaxed))
         slot = (slot + 1) & (KNOWN_SLOTS - 1);
     known[slot].shim = method->shim;
     known[slot].name = method->name;
