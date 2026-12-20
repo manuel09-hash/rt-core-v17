@@ -875,7 +875,7 @@ CPU *cpu_new(uint64_t stack_size) {
     c->fcw = 0x27F;   // Windows x64 default: double precision, round to nearest, exceptions masked
     c->mxcsr = 0x1F80;   // exceptions masked, round to nearest
     teb_init(c);
-    if (__atomic_exchange_n(&ak_xray_started, 1, __ATOMIC_ACQ_REL) == 0) {
+    if (getenv("ARKHAM_XRAY") && __atomic_exchange_n(&ak_xray_started, 1, __ATOMIC_ACQ_REL) == 0) {
         pthread_t th;
         if (pthread_create(&th, NULL, ak_xray_thread, NULL) == 0) pthread_detach(th);
     }

@@ -26,6 +26,9 @@ typedef struct HObj {
     void (*close)(struct HObj *);
     struct WNode *waiters;   // threads blocked on this object (h_wait)
     uint64_t handle;   // its handle value (set by h_new)
+    pthread_cond_t obj_cv;
+    int32_t obj_waiters;
+    int32_t multi_waiters;
 } HObj;
 
 uint64_t h_new(HObj *object);

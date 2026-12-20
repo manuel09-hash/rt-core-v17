@@ -27,6 +27,16 @@ static pthread_mutex_t handles_mutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t handles_cond = PTHREAD_COND_INITIALIZER;
 #define HANDLE_SLOTS 65536   // handles are multiples of 4 below HANDLE_SLOTS * 4
 static HObj *handle_table[HANDLE_SLOTS];
+#define SHARD_COUNT 64
+static pthread_mutex_t shard_mu[SHARD_COUNT];
+static pthread_once_t shard_once = PTHREAD_ONCE_INIT;
+static void shard_init(void) {
+    for (int i = 0; i < SHARD_COUNT; i++) pthread_mutex_init(&shard_mu[i], NULL);
+}
+static inline pthread_mutex_t *h_shard(uint64_t handle) {
+    pthread_once(&shard_once, shard_init);
+    return &shard_mu[(handle >> 2) & (SHARD_COUNT - 1)];
+}
 
 uint64_t h_new(HObj *object) {
     pthread_mutex_lock(&handles_mutex);
@@ -51,20 +61,26 @@ HObj *h_get(uint64_t handle) {
 HObj *h_alloc(int type) {
     HObj *object = calloc(1, sizeof(HObj));
     object->type = type;
+    pthread_cond_init(&object->obj_cv, NULL);
     return object;
 }
 static void h_release(uint64_t handle) {
     pthread_mutex_lock(&handles_mutex);
+    pthread_mutex_t *sm = h_shard(handle);
+    pthread_mutex_lock(sm);
     HObj *object = h_get(handle);
     if (object && --object->refs == 0) {
         handle_table[handle / 4] = NULL;
+        pthread_mutex_unlock(sm);
         pthread_mutex_unlock(&handles_mutex);
         if (object->close)
             object->close(object);
+        pthread_cond_destroy(&object->obj_cv);
         free(object->name);
         free(object);
         return;
     }
+    pthread_mutex_unlock(sm);
     pthread_mutex_unlock(&handles_mutex);
 }
 void h_lock(void) {
@@ -269,7 +285,7 @@ uint32_t h_wait(int count, const uint64_t *handles, int all, uint32_t ms) {
                 nodes[i].cv = cv;
                 nodes[i].next = objs[i]->waiters;
                 objs[i]->waiters = &nodes[i];
-                objs[i]->refs++;
+                pthread_mutex_t *sm = h_shard(objs[i]->handle); pthread_mutex_lock(sm); objs[i]->refs++; objs[i]->multi_waiters++; pthread_mutex_unlock(sm);
             }
             registered = 1;
             continue;   // re-check once registered
@@ -322,7 +338,8 @@ uint32_t h_wait(int count, const uint64_t *handles, int all, uint32_t ms) {
                     *link = nodes[i].next;
                     break;
                 }
-            if (--object->refs == 0) {   // closed while we waited: we held the last reference
+            pthread_mutex_t *sm = h_shard(object->handle); pthread_mutex_lock(sm); object->multi_waiters--; int zref = (--object->refs == 0); if (zref && object->handle && handle_table[object->handle / 4] == object) handle_table[object->handle / 4] = NULL; pthread_mutex_unlock(sm);
+            if (zref) {   // closed while we waited: we held the last reference
                 if (object->handle && handle_table[object->handle / 4] == object)
                     handle_table[object->handle / 4] = NULL;
                 object->waiters = (WNode *)freelist;
@@ -346,9 +363,71 @@ uint32_t h_wait(int count, const uint64_t *handles, int all, uint32_t ms) {
     waiting[(tid / 4) % MAX_WAITING_THREADS].count = 0;
     return result;
 }
+static uint32_t h_wait_single_fast(uint64_t handle, uint32_t ms) {
+    if (handle == CURRENT_THREAD_HANDLE || (handle & 3) || handle == 0 || (handle / 4) >= HANDLE_SLOTS)
+        return h_wait(1, &handle, 0, ms);
+    pthread_mutex_t *sm = h_shard(handle);
+    pthread_mutex_lock(sm);
+    HObj *obj = h_get(handle);
+    if (!obj || (obj->type != HT_EVENT && obj->type != HT_SEMAPHORE) || obj->multi_waiters > 0) {
+        pthread_mutex_unlock(sm);
+        return h_wait(1, &handle, 0, ms);
+    }
+    if (obj->type == HT_EVENT && obj->state) {
+        if (!obj->manual) obj->state = 0;
+        pthread_mutex_unlock(sm);
+        return WAIT_OBJECT_0;
+    }
+    if (obj->type == HT_SEMAPHORE && obj->count > 0) {
+        obj->count--;
+        pthread_mutex_unlock(sm);
+        return WAIT_OBJECT_0;
+    }
+    if (ms == 0) {
+        pthread_mutex_unlock(sm);
+        return WAIT_TIMEOUT;
+    }
+    struct timespec until;
+    if (ms != INFINITE) deadline(&until, ms);
+    obj->refs++;
+    obj->obj_waiters++;
+    uint32_t res = WAIT_TIMEOUT;
+    for (;;) {
+        if (obj->type == HT_EVENT && obj->state) {
+            if (!obj->manual) obj->state = 0;
+            res = WAIT_OBJECT_0;
+            break;
+        }
+        if (obj->type == HT_SEMAPHORE && obj->count > 0) {
+            obj->count--;
+            res = WAIT_OBJECT_0;
+            break;
+        }
+        if (ms == INFINITE) {
+            pthread_cond_wait(&obj->obj_cv, sm);
+        } else if (pthread_cond_timedwait(&obj->obj_cv, sm, &until) == ETIMEDOUT) {
+            if (obj->type == HT_EVENT && obj->state) { if (!obj->manual) obj->state = 0; res = WAIT_OBJECT_0; }
+            else if (obj->type == HT_SEMAPHORE && obj->count > 0) { obj->count--; res = WAIT_OBJECT_0; }
+            break;
+        }
+    }
+    obj->obj_waiters--;
+    HObj *free_me = NULL;
+    if (--obj->refs == 0) {
+        if (obj->handle && handle_table[obj->handle / 4] == obj) handle_table[obj->handle / 4] = NULL;
+        free_me = obj;
+    }
+    pthread_mutex_unlock(sm);
+    if (free_me) {
+        if (free_me->close) free_me->close(free_me);
+        pthread_cond_destroy(&free_me->obj_cv);
+        free(free_me->name);
+        free(free_me);
+    }
+    return res;
+}
 void I_kernel32_dll_WaitForSingleObject(CPU *c) {
-    uint64_t handle = A0;
-    RET(h_wait(1, &handle, 0, (uint32_t)A1));
+    RET(h_wait_single_fast(A0, (uint32_t)A1));
 }
 void I_kernel32_dll_WaitForSingleObjectEx(CPU *c) {
     uint64_t handle = A0;
@@ -384,21 +463,40 @@ void I_kernel32_dll_CreateEventExW(CPU *c) {
     RET(make_event(flags & 1, (flags >> 1) & 1));
 }
 void I_kernel32_dll_SetEvent(CPU *c) {
+    uint64_t h = A0;
+    pthread_mutex_t *sm = h_shard(h);
+    pthread_mutex_lock(sm);
+    HObj *object = h_get(h);
+    if (object && object->type == HT_EVENT && object->multi_waiters == 0) {
+        object->state = 1;
+        if (object->obj_waiters > 0) {
+            if (object->manual) pthread_cond_broadcast(&object->obj_cv);
+            else pthread_cond_signal(&object->obj_cv);
+        }
+        pthread_mutex_unlock(sm);
+        RET(1);
+        return;
+    }
+    pthread_mutex_unlock(sm);
     pthread_mutex_lock(&handles_mutex);
-    HObj *object = h_get(A0);
+    pthread_mutex_lock(sm);
+    object = h_get(h);
     if (object) {
         object->state = 1;
+        if (object->obj_waiters > 0) pthread_cond_broadcast(&object->obj_cv);
         h_wake(object);
     }
+    pthread_mutex_unlock(sm);
     pthread_mutex_unlock(&handles_mutex);
     RET(object != NULL);
 }
 void I_kernel32_dll_ResetEvent(CPU *c) {
-    pthread_mutex_lock(&handles_mutex);
-    HObj *object = h_get(A0);
-    if (object)
-        object->state = 0;
-    pthread_mutex_unlock(&handles_mutex);
+    uint64_t h = A0;
+    pthread_mutex_t *sm = h_shard(h);
+    pthread_mutex_lock(sm);
+    HObj *object = h_get(h);
+    if (object) object->state = 0;
+    pthread_mutex_unlock(sm);
     RET(object != NULL);
 }
 void I_kernel32_dll_PulseEvent(CPU *c) {
@@ -442,16 +540,35 @@ void I_kernel32_dll_CreateSemaphoreExW(CPU *c) {
     RET(make_sem((int32_t)A1, (int32_t)A2));
 }
 void I_kernel32_dll_ReleaseSemaphore(CPU *c) {
-    pthread_mutex_lock(&handles_mutex);
-    HObj *object = h_get(A0);
-    if (object) {
-        if (A2)
-            wr32(A2, (uint32_t)object->count);
-        object->count += (int32_t)A1;
-        if (object->max && object->count > object->max)
-            object->count = object->max;
-        wake_n(object, (int32_t)A1);
+    uint64_t h = A0;
+    int32_t add = (int32_t)A1;
+    pthread_mutex_t *sm = h_shard(h);
+    pthread_mutex_lock(sm);
+    HObj *object = h_get(h);
+    if (object && object->type == HT_SEMAPHORE && object->multi_waiters == 0) {
+        if (A2) wr32(A2, (uint32_t)object->count);
+        object->count += add;
+        if (object->max && object->count > object->max) object->count = object->max;
+        if (object->obj_waiters > 0) {
+            if (add >= object->obj_waiters) pthread_cond_broadcast(&object->obj_cv);
+            else for (int32_t k = 0; k < add; k++) pthread_cond_signal(&object->obj_cv);
+        }
+        pthread_mutex_unlock(sm);
+        RET(1);
+        return;
     }
+    pthread_mutex_unlock(sm);
+    pthread_mutex_lock(&handles_mutex);
+    pthread_mutex_lock(sm);
+    object = h_get(h);
+    if (object) {
+        if (A2) wr32(A2, (uint32_t)object->count);
+        object->count += add;
+        if (object->max && object->count > object->max) object->count = object->max;
+        if (object->obj_waiters > 0) pthread_cond_broadcast(&object->obj_cv);
+        wake_n(object, add);
+    }
+    pthread_mutex_unlock(sm);
     pthread_mutex_unlock(&handles_mutex);
     RET(object != NULL);
 }
