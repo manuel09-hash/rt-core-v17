@@ -167,6 +167,8 @@ typedef struct {
 static QxEntry qx_tbl[QX_SLOTS];
 static pthread_mutex_t qx_mu = PTHREAD_MUTEX_INITIALIZER;
 static uint32_t qx_free_bufs = 0, qx_free_texs = 0;
+static uint16_t qx_fbuf[QX_MAX_FREE_BUF];
+static uint16_t qx_ftex[QX_MAX_FREE_TEX];
 static uint64_t qx_free_buf_bytes = 0, qx_free_tex_bytes = 0;
 static uint32_t qx_used_slots = 0, qx_stamp = 0;
 static uint64_t qx_buf_hits = 0, qx_tex_hits = 0;
@@ -191,12 +193,13 @@ static uint32_t qx_tex_est_bytes(const D3D11_TEXTURE2D_DESC *d) {
 static void *qx_pop_buf(const D3D11_BUFFER_DESC *desc) {
     pthread_mutex_lock(&qx_mu);
     if (qx_free_bufs > 0) {
-        for (size_t i = 0; i < QX_SLOTS; i++) {
-            if (qx_tbl[i].state == 2 && qx_tbl[i].kind == 1 &&
+        for (uint32_t k = 0; k < qx_free_bufs; k++) {
+            size_t i = qx_fbuf[k];
+            if (qx_tbl[i].bytes == desc->ByteWidth &&
                 memcmp(&qx_tbl[i].desc.buf, desc, sizeof(*desc)) == 0) {
                 void *obj = qx_tbl[i].obj;
                 qx_tbl[i].state = 1;
-                qx_free_bufs--;
+                qx_fbuf[k] = qx_fbuf[--qx_free_bufs];
                 qx_free_buf_bytes -= qx_tbl[i].bytes;
                 uint64_t hits = ++qx_buf_hits;
                 pthread_mutex_unlock(&qx_mu);
@@ -214,12 +217,14 @@ static void *qx_pop_buf(const D3D11_BUFFER_DESC *desc) {
 static void *qx_pop_tex(const D3D11_TEXTURE2D_DESC *desc) {
     pthread_mutex_lock(&qx_mu);
     if (qx_free_texs > 0) {
-        for (size_t i = 0; i < QX_SLOTS; i++) {
-            if (qx_tbl[i].state == 2 && qx_tbl[i].kind == 2 &&
+        for (uint32_t k = 0; k < qx_free_texs; k++) {
+            size_t i = qx_ftex[k];
+            if (qx_tbl[i].desc.tex.Width == desc->Width &&
+                qx_tbl[i].desc.tex.Height == desc->Height &&
                 memcmp(&qx_tbl[i].desc.tex, desc, sizeof(*desc)) == 0) {
                 void *obj = qx_tbl[i].obj;
                 qx_tbl[i].state = 1;
-                qx_free_texs--;
+                qx_ftex[k] = qx_ftex[--qx_free_texs];
                 qx_free_tex_bytes -= qx_tbl[i].bytes;
                 uint64_t hits = ++qx_tex_hits;
                 pthread_mutex_unlock(&qx_mu);
@@ -301,8 +306,8 @@ static int qx_on_release_one(void *obj) {
             if (fit) {
                 qx_tbl[slot].state = 2;
                 qx_tbl[slot].stamp = ++qx_stamp;
-                if (kind == 1) { qx_free_bufs++; qx_free_buf_bytes += b; }
-                else           { qx_free_texs++; qx_free_tex_bytes += b; }
+                if (kind == 1) { qx_fbuf[qx_free_bufs++] = (uint16_t)slot; qx_free_buf_bytes += b; }
+                else           { qx_ftex[qx_free_texs++] = (uint16_t)slot; qx_free_tex_bytes += b; }
             } else {
                 qx_tbl[slot].state = 3;
                 qx_tbl[slot].obj = NULL;
@@ -648,8 +653,6 @@ static pthread_once_t libraries_once = PTHREAD_ONCE_INIT;
 
 static void open_libraries(void) {
     setenv("DXVK_WSI_DRIVER", "SDL3", 1);
-    setenv("DXVK_LOG_LEVEL", "info", 1);
-    setenv("DXVK_HUD", "fps,devinfo,drawcalls", 1);
     void *dxgi = dlopen("libdxvk_dxgi.so", RTLD_NOW | RTLD_GLOBAL);
     if (!dxgi) rt_log("[d3d11] dlopen libdxvk_dxgi.so failed: %s\n", dlerror());
     void *d3d11 = dlopen("libdxvk_d3d11.so", RTLD_NOW | RTLD_GLOBAL);
