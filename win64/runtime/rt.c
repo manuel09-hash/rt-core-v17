@@ -798,6 +798,63 @@ uint64_t rt_module_export(uint64_t base, uint64_t name) {
 #define TEB_THREAD_ID 0x48   // ClientId.UniqueThread
 static CPU *all_cpus[MAX_CPUS];
 static int cpu_count;
+typedef struct { uint64_t fn; uint32_t hits; } AkXraySlot;
+static void *ak_xray_thread(void *arg) {
+    (void)arg;
+    static uint64_t prev_fn[MAX_CPUS], prev_rsp[MAX_CPUS], prev_rax[MAX_CPUS];
+    static AkXraySlot tab[2048];
+    int ticks = 0, used = 0;
+    uint32_t tot_hits = 0;
+    for (;;) {
+        usleep(2000);
+        int n = __atomic_load_n(&cpu_count, __ATOMIC_RELAXED);
+        if (n > MAX_CPUS) n = MAX_CPUS;
+        for (int i = 0; i < n; i++) {
+            CPU *c = __atomic_load_n(&all_cpus[i], __ATOMIC_RELAXED);
+            if (!c) continue;
+            uint64_t fn = __atomic_load_n(&c->fn, __ATOMIC_RELAXED);
+            uint64_t rsp = __atomic_load_n(&c->rsp, __ATOMIC_RELAXED);
+            uint64_t rax = __atomic_load_n(&c->rax, __ATOMIC_RELAXED);
+            int active = (fn != 0) && (fn != prev_fn[i] || rsp != prev_rsp[i] || rax != prev_rax[i]);
+            prev_fn[i] = fn; prev_rsp[i] = rsp; prev_rax[i] = rax;
+            if (!active) continue;
+            tot_hits++;
+            uint32_t h = (uint32_t)((fn >> 4) * 2654435761u) & 2047u;
+            for (int k = 0; k < 32; k++) {
+                uint32_t idx = (h + k) & 2047u;
+                if (tab[idx].fn == fn) { tab[idx].hits++; break; }
+                if (tab[idx].fn == 0) { tab[idx].fn = fn; tab[idx].hits = 1; used++; break; }
+            }
+        }
+        if (++ticks >= 5000) {
+            if (tot_hits > 50) {
+                AkXraySlot top[20];
+                memset(top, 0, sizeof(top));
+                for (int i = 0; i < 2048; i++) {
+                    if (!tab[i].hits) continue;
+                    for (int j = 0; j < 20; j++) {
+                        if (tab[i].hits > top[j].hits) {
+                            for (int m = 19; m > j; m--) top[m] = top[m - 1];
+                            top[j] = tab[i];
+                            break;
+                        }
+                    }
+                }
+                FILE *f = fopen("/sdcard/Download/ak_xray.txt", "a");
+                if (f) {
+                    fprintf(f, "=== XRAY 10s (active_samples=%u, unique=%d) ===\n", tot_hits, used);
+                    for (int j = 0; j < 20 && top[j].hits; j++)
+                        fprintf(f, "  #%02d  0x%012llx  %5.1f%%  (%u)\n", j + 1, (unsigned long long)top[j].fn, 100.0 * top[j].hits / (double)tot_hits, top[j].hits);
+                    fclose(f);
+                }
+            }
+            memset(tab, 0, sizeof(tab));
+            ticks = 0; used = 0; tot_hits = 0;
+        }
+    }
+    return NULL;
+}
+static volatile int ak_xray_started = 0;
 CPU *cpu_new(uint64_t stack_size) {
     CPU *c = calloc(1, sizeof(CPU));
     {
@@ -818,6 +875,10 @@ CPU *cpu_new(uint64_t stack_size) {
     c->fcw = 0x27F;   // Windows x64 default: double precision, round to nearest, exceptions masked
     c->mxcsr = 0x1F80;   // exceptions masked, round to nearest
     teb_init(c);
+    if (__atomic_exchange_n(&ak_xray_started, 1, __ATOMIC_ACQ_REL) == 0) {
+        pthread_t th;
+        if (pthread_create(&th, NULL, ak_xray_thread, NULL) == 0) pthread_detach(th);
+    }
     return c;
 }
 
