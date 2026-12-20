@@ -686,12 +686,12 @@ void *rt_hang_watchdog(void *arg) {
 
 void I_nvgsa_x64_dll_GFSDK_GSA_ReleaseSDK(CPU *c) { RET(0); }
 
-void I_nvgsa_x64_dll_GFSDK_GSA_RegisterOption(CPU *c) { RET(1); }
+void I_nvgsa_x64_dll_GFSDK_GSA_RegisterOption(CPU *c) { RET(0); }
 
-void I_nvgsa_x64_dll_GFSDK_GSA_LoadConfigFile(CPU *c) { RET(1); }
+void I_nvgsa_x64_dll_GFSDK_GSA_LoadConfigFile(CPU *c) { RET(0); }
 
-void I_nvgsa_x64_dll_GFSDK_GSA_SaveConfigFile(CPU *c) { RET(1); }
+void I_nvgsa_x64_dll_GFSDK_GSA_SaveConfigFile(CPU *c) { RET(0); }
 
-void I_nvgsa_x64_dll_GFSDK_GSA_SetOptionValue(CPU *c) { RET(1); }
+void I_nvgsa_x64_dll_GFSDK_GSA_SetOptionValue(CPU *c) { RET(0); }
 
-void I_nvgsa_x64_dll_GFSDK_GSA_GetOptionValue(CPU *c) { RET(1); }
+void I_nvgsa_x64_dll_GFSDK_GSA_GetOptionValue(CPU *c) { RET(0); }
