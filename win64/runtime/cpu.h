@@ -123,6 +123,9 @@ typedef void (*gfn)(CPU *);
 #ifdef RT_ORDER_RELAXED
 #define RT_LD_ORDER __ATOMIC_RELAXED
 #define RT_ST_ORDER __ATOMIC_RELAXED
+#elif defined(RT_HALF_BARRIER)
+#define RT_LD_ORDER __ATOMIC_ACQUIRE
+#define RT_ST_ORDER __ATOMIC_RELAXED
 #else
 #define RT_LD_ORDER __ATOMIC_ACQUIRE
 #define RT_ST_ORDER __ATOMIC_RELEASE
