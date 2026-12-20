@@ -10,11 +10,14 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.provider.Settings;
+import android.text.InputType;
+import android.util.DisplayMetrics;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Spinner;
@@ -36,21 +39,36 @@ public class LauncherActivity extends Activity {
     private static final int REQ_PICK_DRIVER = 1001;
     private static final String PREFS = "arkham_launcher";
     private static final String KEY_DRIVER = "selected_driver_id";
+    private static final String KEY_RES = "selected_res_idx";
+    private static final String KEY_FPS = "selected_fps_idx";
+    private static final String KEY_ENV = "custom_env_vars";
 
     private static class DriverItem {
-        String id;
-        String label;
-        String dir;
-        String libName;
+        String id, label, dir, libName;
         DriverItem(String id, String label, String dir, String libName) {
             this.id = id; this.label = label; this.dir = dir; this.libName = libName;
         }
         @Override public String toString() { return label; }
     }
 
-    private Spinner driverSpinner;
+    private static class ResItem {
+        String label; int w, h;
+        ResItem(String label, int w, int h) { this.label = label; this.w = w; this.h = h; }
+        @Override public String toString() { return label; }
+    }
+
+    private static class FpsItem {
+        String label; int fps;
+        FpsItem(String label, int fps) { this.label = label; this.fps = fps; }
+        @Override public String toString() { return label; }
+    }
+
+    private Spinner driverSpinner, resSpinner, fpsSpinner;
+    private EditText envEdit;
     private TextView statusText;
     private List<DriverItem> drivers = new ArrayList<>();
+    private List<ResItem> resList = new ArrayList<>();
+    private List<FpsItem> fpsList = new ArrayList<>();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -61,13 +79,13 @@ public class LauncherActivity extends Activity {
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(48, 64, 48, 64);
+        root.setPadding(48, 56, 48, 64);
         scroll.addView(root);
 
         TextView title = new TextView(this);
         title.setText("BATMAN: ARKHAM KNIGHT RECOMP");
         title.setTextColor(Color.parseColor("#E6EDF3"));
-        title.setTextSize(22);
+        title.setTextSize(21);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         root.addView(title);
 
@@ -75,25 +93,17 @@ public class LauncherActivity extends Activity {
         sub.setText("Native Android ARM64 + DXVK Vulkan Launcher");
         sub.setTextColor(Color.parseColor("#8B949E"));
         sub.setTextSize(13);
-        sub.setPadding(0, 8, 0, 36);
+        sub.setPadding(0, 6, 0, 28);
         root.addView(sub);
 
-        TextView drvLabel = new TextView(this);
-        drvLabel.setText("GPU Vulkan Driver (Adreno / Turnip)");
-        drvLabel.setTextColor(Color.parseColor("#C9D1D9"));
-        drvLabel.setTextSize(15);
-        drvLabel.setTypeface(Typeface.DEFAULT_BOLD);
-        drvLabel.setPadding(0, 0, 0, 12);
-        root.addView(drvLabel);
-
-        driverSpinner = new Spinner(this);
-        driverSpinner.setBackgroundColor(Color.parseColor("#161B22"));
-        driverSpinner.setPadding(16, 16, 16, 16);
+        // --- GPU Driver ---
+        root.addView(makeLabel("GPU Vulkan Driver (Adreno / Turnip)"));
+        driverSpinner = makeSpinner();
         root.addView(driverSpinner);
 
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setPadding(0, 20, 0, 20);
+        row.setPadding(0, 16, 0, 8);
         root.addView(row);
 
         Button importBtn = makeButton("+ Import Turnip (.zip)", "#238636");
@@ -104,20 +114,65 @@ public class LauncherActivity extends Activity {
         row.addView(importBtn);
 
         Button delBtn = makeButton("Remove", "#DA3633");
-        LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.5f);
-        delBtn.setLayoutParams(lp2);
+        delBtn.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.5f));
         delBtn.setOnClickListener(v -> removeSelectedDriver());
         row.addView(delBtn);
 
         statusText = new TextView(this);
         statusText.setTextColor(Color.parseColor("#8B949E"));
-        statusText.setTextSize(13);
-        statusText.setPadding(0, 12, 0, 32);
+        statusText.setTextSize(12);
+        statusText.setPadding(0, 6, 0, 20);
         root.addView(statusText);
+
+        // --- Virtual Resolution ---
+        root.addView(makeLabel("Virtual Resolution (No .ini edit)"));
+        buildResList();
+        resSpinner = makeSpinner();
+        ArrayAdapter<ResItem> resAd = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, resList);
+        resAd.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        resSpinner.setAdapter(resAd);
+        int savedRes = getSharedPreferences(PREFS, MODE_PRIVATE).getInt(KEY_RES, 4); // default 540p
+        if (savedRes >= 0 && savedRes < resList.size()) resSpinner.setSelection(savedRes);
+        styleSpinner(resSpinner, KEY_RES);
+        root.addView(resSpinner);
+
+        // --- FPS Cap ---
+        root.addView(makeLabel("FPS Limit (DXVK_FRAME_RATE)"));
+        int[] caps = {0, 20, 30, 40, 45, 60, 90, 120, 240};
+        for (int c : caps) fpsList.add(new FpsItem(c == 0 ? "Unlimited" : c + " FPS", c));
+        fpsSpinner = makeSpinner();
+        ArrayAdapter<FpsItem> fpsAd = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, fpsList);
+        fpsAd.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        fpsSpinner.setAdapter(fpsAd);
+        int savedFps = getSharedPreferences(PREFS, MODE_PRIVATE).getInt(KEY_FPS, 0);
+        if (savedFps >= 0 && savedFps < fpsList.size()) fpsSpinner.setSelection(savedFps);
+        styleSpinner(fpsSpinner, KEY_FPS);
+        root.addView(fpsSpinner);
+
+        // --- Custom Env Vars ---
+        root.addView(makeLabel("Custom Env Variables (DXVK / Turnip, KEY=VALUE)"));
+        envEdit = new EditText(this);
+        envEdit.setBackgroundColor(Color.parseColor("#161B22"));
+        envEdit.setTextColor(Color.parseColor("#E6EDF3"));
+        envEdit.setHintTextColor(Color.parseColor("#484F58"));
+        envEdit.setHint("# One per line, e.g.
+# TU_DEBUG=noconform
+# DXVK_HUD=fps");
+        envEdit.setTextSize(13);
+        envEdit.setTypeface(Typeface.MONOSPACE);
+        envEdit.setMinLines(3);
+        envEdit.setGravity(Gravity.TOP | Gravity.START);
+        envEdit.setPadding(20, 18, 20, 18);
+        envEdit.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        envEdit.setText(getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_ENV, ""));
+        LinearLayout.LayoutParams envLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        envLp.setMargins(0, 0, 0, 28);
+        envEdit.setLayoutParams(envLp);
+        root.addView(envEdit);
 
         Button launchBtn = makeButton("LAUNCH GAME", "#1F6FEB");
         launchBtn.setTextSize(17);
-        launchBtn.setPadding(24, 36, 24, 36);
+        launchBtn.setPadding(24, 34, 24, 34);
         launchBtn.setOnClickListener(v -> launchGame());
         root.addView(launchBtn);
 
@@ -126,9 +181,7 @@ public class LauncherActivity extends Activity {
         driverSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
             public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
-                if (view instanceof TextView) {
-                    ((TextView) view).setTextColor(Color.parseColor("#E6EDF3"));
-                }
+                if (view instanceof TextView) ((TextView) view).setTextColor(Color.parseColor("#E6EDF3"));
                 if (pos >= 0 && pos < drivers.size()) {
                     DriverItem d = drivers.get(pos);
                     getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_DRIVER, d.id).apply();
@@ -140,6 +193,56 @@ public class LauncherActivity extends Activity {
 
         refreshDrivers();
         checkStoragePermission();
+    }
+
+    private void buildResList() {
+        DisplayMetrics dm = new DisplayMetrics();
+        getWindowManager().getDefaultDisplay().getRealMetrics(dm);
+        int natW = Math.max(dm.widthPixels, dm.heightPixels);
+        int natH = Math.min(dm.widthPixels, dm.heightPixels);
+        if (natW < 640 || natH < 360) { natW = 2400; natH = 1080; }
+        double aspect = (double) natW / (double) natH;
+
+        int[] heights = {240, 272, 360, 480, 540, 600, 720, 900, 1080};
+        for (int h : heights) {
+            int ah = ((h + 8) / 16) * 16;
+            int aw = (((int) Math.round(ah * aspect) + 8) / 16) * 16;
+            resList.add(new ResItem(h + "p  (" + aw + "x" + ah + ")", aw, ah));
+        }
+        resList.add(new ResItem("Native  (" + natW + "x" + natH + ")", natW, natH));
+        int[] hi = {1440, 2160};
+        for (int h : hi) {
+            int aw = (((int) Math.round(h * aspect) + 8) / 16) * 16;
+            String tag = h == 2160 ? "4K (2160p)" : "1440p";
+            resList.add(new ResItem(tag + "  (" + aw + "x" + h + ")", aw, h));
+        }
+    }
+
+    private TextView makeLabel(String txt) {
+        TextView tv = new TextView(this);
+        tv.setText(txt);
+        tv.setTextColor(Color.parseColor("#C9D1D9"));
+        tv.setTextSize(14);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setPadding(0, 12, 0, 10);
+        return tv;
+    }
+
+    private Spinner makeSpinner() {
+        Spinner sp = new Spinner(this);
+        sp.setBackgroundColor(Color.parseColor("#161B22"));
+        sp.setPadding(16, 16, 16, 16);
+        return sp;
+    }
+
+    private void styleSpinner(Spinner sp, final String prefKey) {
+        sp.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> p, View v, int pos, long id) {
+                if (v instanceof TextView) ((TextView) v).setTextColor(Color.parseColor("#E6EDF3"));
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit().putInt(prefKey, pos).apply();
+            }
+            @Override public void onNothingSelected(AdapterView<?> p) {}
+        });
     }
 
     private Button makeButton(String text, String hexColor) {
@@ -172,13 +275,11 @@ public class LauncherActivity extends Activity {
     private void refreshDrivers() {
         drivers.clear();
         drivers.add(new DriverItem("system", "System Default (Qualcomm / Stock)", null, null));
-
         File[] subdirs = getDriversRoot().listFiles();
         if (subdirs != null) {
             for (File d : subdirs) {
                 if (!d.isDirectory()) continue;
-                String name = d.getName();
-                String libName = null;
+                String name = d.getName(), libName = null;
                 File meta = new File(d, "meta.json");
                 if (meta.exists()) {
                     try {
@@ -189,29 +290,16 @@ public class LauncherActivity extends Activity {
                 }
                 if (libName == null) {
                     File[] files = d.listFiles();
-                    if (files != null) {
-                        for (File f : files) {
-                            if (f.getName().endsWith(".so")) { libName = f.getName(); break; }
-                        }
-                    }
+                    if (files != null) for (File f : files) if (f.getName().endsWith(".so")) { libName = f.getName(); break; }
                 }
-                if (libName != null) {
-                    drivers.add(new DriverItem(d.getName(), name, d.getAbsolutePath() + "/", libName));
-                }
+                if (libName != null) drivers.add(new DriverItem(d.getName(), name, d.getAbsolutePath() + "/", libName));
             }
         }
-
         ArrayAdapter<DriverItem> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, drivers);
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         driverSpinner.setAdapter(adapter);
-
         String saved = getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_DRIVER, "system");
-        for (int i = 0; i < drivers.size(); i++) {
-            if (drivers.get(i).id.equals(saved)) {
-                driverSpinner.setSelection(i);
-                break;
-            }
-        }
+        for (int i = 0; i < drivers.size(); i++) if (drivers.get(i).id.equals(saved)) { driverSpinner.setSelection(i); break; }
     }
 
     private void pickDriverZip() {
@@ -236,22 +324,16 @@ public class LauncherActivity extends Activity {
         boolean foundSo = false;
         try (InputStream is = getContentResolver().openInputStream(uri);
              ZipInputStream zis = new ZipInputStream(new BufferedInputStream(is))) {
-            ZipEntry entry;
-            byte[] buf = new byte[16384];
+            ZipEntry entry; byte[] buf = new byte[16384];
             while ((entry = zis.getNextEntry()) != null) {
                 if (entry.isDirectory()) continue;
                 String baseName = new File(entry.getName()).getName();
                 if (baseName.isEmpty()) continue;
                 File out = new File(targetDir, baseName);
                 try (FileOutputStream fos = new FileOutputStream(out)) {
-                    int n;
-                    while ((n = zis.read(buf)) > 0) fos.write(buf, 0, n);
+                    int n; while ((n = zis.read(buf)) > 0) fos.write(buf, 0, n);
                 }
-                if (baseName.endsWith(".so")) {
-                    out.setReadable(true, false);
-                    out.setExecutable(true, false);
-                    foundSo = true;
-                }
+                if (baseName.endsWith(".so")) { out.setReadable(true, false); out.setExecutable(true, false); foundSo = true; }
             }
         } catch (Exception e) {
             deleteRecursive(targetDir);
@@ -270,10 +352,7 @@ public class LauncherActivity extends Activity {
 
     private void removeSelectedDriver() {
         int pos = driverSpinner.getSelectedItemPosition();
-        if (pos <= 0 || pos >= drivers.size()) {
-            Toast.makeText(this, "Cannot remove System Default", Toast.LENGTH_SHORT).show();
-            return;
-        }
+        if (pos <= 0 || pos >= drivers.size()) { Toast.makeText(this, "Cannot remove System Default", Toast.LENGTH_SHORT).show(); return; }
         DriverItem d = drivers.get(pos);
         deleteRecursive(new File(getDriversRoot(), d.id));
         getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_DRIVER, "system").apply();
@@ -283,21 +362,32 @@ public class LauncherActivity extends Activity {
 
     private void launchGame() {
         if (!checkStoragePermission()) return;
+        String envTxt = envEdit.getText().toString();
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_ENV, envTxt).apply();
+
         int pos = driverSpinner.getSelectedItemPosition();
         DriverItem d = (pos >= 0 && pos < drivers.size()) ? drivers.get(pos) : drivers.get(0);
+        int rPos = resSpinner.getSelectedItemPosition();
+        ResItem r = (rPos >= 0 && rPos < resList.size()) ? resList.get(rPos) : resList.get(4);
+        int fPos = fpsSpinner.getSelectedItemPosition();
+        FpsItem f = (fPos >= 0 && fPos < fpsList.size()) ? fpsList.get(fPos) : fpsList.get(0);
+
         Intent intent = new Intent(this, ArkhamActivity.class);
         if (d.dir != null && d.libName != null) {
             intent.putExtra("driver_dir", d.dir);
             intent.putExtra("driver_name", d.libName);
         }
+        intent.putExtra("res_w", r.w);
+        intent.putExtra("res_h", r.h);
+        intent.putExtra("fps_cap", f.fps);
+        intent.putExtra("custom_env", envTxt);
         startActivity(intent);
     }
 
     private static String readText(File f) throws Exception {
         ByteArrayOutputStream bos = new ByteArrayOutputStream();
         try (FileInputStream fis = new FileInputStream(f)) {
-            byte[] buf = new byte[4096];
-            int n;
+            byte[] buf = new byte[4096]; int n;
             while ((n = fis.read(buf)) > 0) bos.write(buf, 0, n);
         }
         return bos.toString("UTF-8");
@@ -305,10 +395,7 @@ public class LauncherActivity extends Activity {
 
     private static void deleteRecursive(File f) {
         if (f == null || !f.exists()) return;
-        if (f.isDirectory()) {
-            File[] c = f.listFiles();
-            if (c != null) for (File x : c) deleteRecursive(x);
-        }
+        if (f.isDirectory()) { File[] c = f.listFiles(); if (c != null) for (File x : c) deleteRecursive(x); }
         f.delete();
     }
 }
