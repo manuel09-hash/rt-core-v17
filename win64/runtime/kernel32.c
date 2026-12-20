@@ -196,10 +196,10 @@ void I_kernel32_dll_QueryPerformanceFrequency(CPU *c) {
 }
 
 #ifdef __ANDROID__
-#include <sched.h>
+#include <sys/syscall.h>
 #include <sys/mman.h>
 static volatile int g_ak_cores_inited = 0;
-static cpu_set_t g_ak_big_mask, g_ak_little_mask;
+static unsigned long g_ak_big_mask = 0, g_ak_little_mask = 0;
 static int g_ak_has_hetero = 0;
 
 static void ak_init_core_masks(void) {
@@ -221,13 +221,13 @@ static void ak_init_core_masks(void) {
         }
         fclose(f);
     }
-    CPU_ZERO(&g_ak_big_mask);
-    CPU_ZERO(&g_ak_little_mask);
+    g_ak_big_mask = 0;
+    g_ak_little_mask = 0;
     if (ncpu >= 4 && max_f > min_f) {
         for (int i = 0; i < ncpu; i++) {
             if (!freqs[i]) continue;
-            if (freqs[i] > min_f) CPU_SET(i, &g_ak_big_mask);
-            else CPU_SET(i, &g_ak_little_mask);
+            if (freqs[i] > min_f) g_ak_big_mask |= (1ul << i);
+            else g_ak_little_mask |= (1ul << i);
         }
         g_ak_has_hetero = 1;
     }
@@ -238,11 +238,11 @@ static void ak_pin_thread_by_name(const char *name) {
     if (!g_ak_cores_inited) ak_init_core_masks();
     if (!g_ak_has_hetero) return;
     if (strstr(name, "RenderingThread") || strstr(name, "GameThread")) {
-        sched_setaffinity(0, sizeof(cpu_set_t), &g_ak_big_mask);
+        syscall(SYS_sched_setaffinity, 0, sizeof(g_ak_big_mask), &g_ak_big_mask);
     } else if (strstr(name, "Hydra") || strstr(name, "Async") || strstr(name, "Audio") ||
                strstr(name, "Wwise") || strstr(name, "Stat") || strstr(name, "Http") ||
                strstr(name, "Telemetry")) {
-        sched_setaffinity(0, sizeof(cpu_set_t), &g_ak_little_mask);
+        syscall(SYS_sched_setaffinity, 0, sizeof(g_ak_little_mask), &g_ak_little_mask);
     }
 }
 
