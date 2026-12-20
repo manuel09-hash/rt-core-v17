@@ -83,9 +83,8 @@ public class ArkhamActivity extends SDLActivity {
             }
             String customEnv = it != null ? it.getStringExtra("custom_env") : null;
             if (customEnv != null && !customEnv.trim().isEmpty()) {
-                for (String rawLine : customEnv.split("\\r?\
-")) {
-                    String line = rawLine.trim();
+                for (String rawLine : customEnv.split("\n")) {
+                    String line = rawLine.replace("\r", "").trim();
                     if (line.isEmpty() || line.startsWith("#")) continue;
                     int eq = line.indexOf('=');
                     if (eq > 0) {
@@ -94,8 +93,6 @@ public class ArkhamActivity extends SDLActivity {
                         if (!k.isEmpty()) Os.setenv(k, v, true);
                     }
                 }
-            }
-            if (false) {
             }
         } catch (Exception ignored) {
         }
