@@ -144,9 +144,18 @@ JNIEXPORT void JNICALL Java_com_arkhamrecomp_android_ArkhamActivity_nativeSendKe
     (void)env; (void)cls;
     SDL_Event ev;
     memset(&ev, 0, sizeof(ev));
+    SDL_Window *win = SDL_GetKeyboardFocus();
+    if (!win) {
+        int n = 0;
+        SDL_Window **wins = SDL_GetWindows(&n);
+        if (wins && n > 0) win = wins[0];
+        if (wins) SDL_free(wins);
+    }
     ev.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+    ev.key.windowID = win ? SDL_GetWindowID(win) : 1;
     ev.key.scancode = (SDL_Scancode)scancode;
-    ev.key.key = SDL_GetKeyFromScancode((SDL_Scancode)scancode, SDL_KMOD_NONE, false);
+    ev.key.mod = SDL_GetModState();
+    ev.key.key = SDL_GetKeyFromScancode((SDL_Scancode)scancode, ev.key.mod, true);
     ev.key.down = down ? true : false;
     SDL_PushEvent(&ev);
 }
