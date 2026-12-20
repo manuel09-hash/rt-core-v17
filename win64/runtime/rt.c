@@ -141,9 +141,49 @@ gfn rt_find_func(uint64_t address) {
         }
         return find_in(gfuncs, ngfuncs, address);
     }
-    for (int i = 0; i < module_count; i++)
-        if (module_loaded[i] && address >= modules[i]->base && address < modules[i]->base + modules[i]->size)
+    static gfn *ak_mod_tab[64];
+    static uint64_t ak_mod_lo[64], ak_mod_n[64];
+    static volatile int ak_mod_state[64];
+    for (int i = 0; i < module_count; i++) {
+        if (module_loaded[i] && address >= modules[i]->base && address < modules[i]->base + modules[i]->size) {
+            if (i < 64) {
+                int st = __atomic_load_n(&ak_mod_state[i], __ATOMIC_ACQUIRE);
+                if (st == 2) {
+                    uint64_t off = address - ak_mod_lo[i];
+                    if (address >= ak_mod_lo[i] && !(off & 15) && (off >> 4) < ak_mod_n[i]) {
+                        gfn f = ak_mod_tab[i][off >> 4];
+                        if (f) return f;
+                    }
+                } else if (st == 0 && __atomic_exchange_n(&ak_mod_state[i], 1, __ATOMIC_ACQ_REL) == 0) {
+                    size_t nf = modules[i]->nfuncs;
+                    if (nf > 0) {
+                        uint64_t lo = modules[i]->funcs[0].addr & ~15ull;
+                        uint64_t hi = modules[i]->funcs[nf - 1].addr;
+                        uint64_t n = ((hi - lo) >> 4) + 1;
+                        if (n > 0 && n < (8u << 20)) {
+                            gfn *t = calloc(n, sizeof(gfn));
+                            if (t) {
+                                for (size_t k = 0; k < nf; k++) {
+                                    uint64_t a = modules[i]->funcs[k].addr;
+                                    if (a >= lo && !((a - lo) & 15) && ((a - lo) >> 4) < n)
+                                        t[(a - lo) >> 4] = modules[i]->funcs[k].fn;
+                                }
+                                ak_mod_lo[i] = lo; ak_mod_n[i] = n; ak_mod_tab[i] = t;
+                                __atomic_store_n(&ak_mod_state[i], 2, __ATOMIC_RELEASE);
+                            } else {
+                                __atomic_store_n(&ak_mod_state[i], 3, __ATOMIC_RELEASE);
+                            }
+                        } else {
+                            __atomic_store_n(&ak_mod_state[i], 3, __ATOMIC_RELEASE);
+                        }
+                    } else {
+                        __atomic_store_n(&ak_mod_state[i], 3, __ATOMIC_RELEASE);
+                    }
+                }
+            }
             return find_in(modules[i]->funcs, modules[i]->nfuncs, address);
+        }
+    }
     return NULL;
 }
 
