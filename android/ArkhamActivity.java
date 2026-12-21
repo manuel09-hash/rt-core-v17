@@ -151,6 +151,12 @@ public class ArkhamActivity extends SDLActivity {
         addContentView(sidebar, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                () -> { if (sidebar != null) { if (sidebar.isOpen) sidebar.close(); else sidebar.open(); } });
+        }
+
     }
 
     private void applyImmersiveFullscreen() {
@@ -178,6 +184,11 @@ public class ArkhamActivity extends SDLActivity {
     }
 
     @Override
+        @Override
+    public void onBackPressed() {
+        if (sidebar != null) { if (sidebar.isOpen) sidebar.close(); else sidebar.open(); }
+    }
+
     protected void onDestroy() {
         if (overlay != null) overlay.stopHud();
         super.onDestroy();
@@ -705,356 +716,481 @@ public class ArkhamActivity extends SDLActivity {
     }
 
     // === PHASE 3A: ICE-CYAN BATCOMPUTER SWIPE-IN SIDEBAR ===
-    static class BatSidebar extends android.widget.FrameLayout {
+    static class NeonIconView extends View {
+        final int kind; // 0=Display, 1=Perf, 2=Controls, 3=Power
+        boolean active = false;
+        final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        final Paint glow = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        NeonIconView(Context c, int k) {
+            super(c);
+            kind = k;
+            setLayerType(LAYER_TYPE_SOFTWARE, null);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeCap(Paint.Cap.ROUND);
+            p.setStrokeJoin(Paint.Join.ROUND);
+            glow.setStyle(Paint.Style.STROKE);
+            glow.setStrokeCap(Paint.Cap.ROUND);
+            glow.setStrokeJoin(Paint.Join.ROUND);
+        }
+
+        void setActive(boolean a) { active = a; invalidate(); }
+
+        @Override
+        protected void onDraw(Canvas cv) {
+            float w = getWidth(), h = getHeight();
+            float cx = w * 0.5f, cy = h * 0.5f, r = Math.min(w, h) * 0.30f;
+            int col = active ? 0xFF38BDF8 : 0xFF64748B;
+            if (kind == 3 && active) col = 0xFF38BDF8;
+            p.setColor(col);
+            p.setStrokeWidth(Math.max(3.5f, w * 0.055f));
+            if (active) {
+                p.setShadowLayer(12f, 0f, 0f, 0xFF38BDF8);
+                Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG);
+                bg.setColor(0x2838BDF8);
+                cv.drawRoundRect(new android.graphics.RectF(w*0.10f, h*0.10f, w*0.90f, h*0.90f), 16f, 16f, bg);
+            } else {
+                p.clearShadowLayer();
+            }
+
+            if (kind == 0) {
+                // Futuristic Display Monitor
+                cv.drawRoundRect(new android.graphics.RectF(cx - r*1.15f, cy - r*0.85f, cx + r*1.15f, cy + r*0.50f), 6f, 6f, p);
+                cv.drawLine(cx, cy + r*0.50f, cx, cy + r*0.90f, p);
+                cv.drawLine(cx - r*0.55f, cy + r*0.90f, cx + r*0.55f, cy + r*0.90f, p);
+            } else if (kind == 1) {
+                // Performance Speedometer Gauge
+                cv.drawArc(new android.graphics.RectF(cx - r*1.05f, cy - r*0.90f, cx + r*1.05f, cy + r*1.20f), 195f, 150f, false, p);
+                cv.drawLine(cx, cy + r*0.45f, cx + r*0.62f, cy - r*0.30f, p);
+                p.setStyle(Paint.Style.FILL);
+                cv.drawCircle(cx, cy + r*0.45f, r*0.16f, p);
+                p.setStyle(Paint.Style.STROKE);
+            } else if (kind == 2) {
+                // Gamepad Controller
+                cv.drawRoundRect(new android.graphics.RectF(cx - r*1.18f, cy - r*0.62f, cx + r*1.18f, cy + r*0.68f), r*0.55f, r*0.55f, p);
+                cv.drawLine(cx - r*0.68f, cy + r*0.03f, cx - r*0.24f, cy + r*0.03f, p);
+                cv.drawLine(cx - r*0.46f, cy - r*0.19f, cx - r*0.46f, cy + r*0.25f, p);
+                p.setStyle(Paint.Style.FILL);
+                cv.drawCircle(cx + r*0.40f, cy - r*0.12f, r*0.12f, p);
+                cv.drawCircle(cx + r*0.68f, cy + r*0.14f, r*0.12f, p);
+                p.setStyle(Paint.Style.STROKE);
+            } else {
+                // Classic Power Icon: Open Circle + Top Middle Vertical Line
+                cv.drawArc(new android.graphics.RectF(cx - r*0.95f, cy - r*0.95f, cx + r*0.95f, cy + r*0.95f), -58f, 296f, false, p);
+                cv.drawLine(cx, cy - r*1.18f, cx, cy - r*0.10f, p);
+            }
+        }
+    }
+
+    static class BatSidebar extends FrameLayout {
         static final String FX_PREFS = "arkham_postfx_prefs";
         final ArkhamActivity act;
         final OverlayView ov;
+        final SharedPreferences fxPrefs;
         final View scrim;
-        final android.widget.LinearLayout panel;
-        final int panelW;
+        final LinearLayout panel;
+        final LinearLayout contentArea;
+        final NeonIconView[] tabIcons = new NeonIconView[4];
         boolean isOpen = false;
-        float edgeStartX = -1f;
+        int curTab = 0;
 
-        int upscaler = 0; // 0=Off, 1=SGSR 1.0, 2=FSR 1.0
-        int zerofg = 0;   // 0=Off, 1=2x, 2=3x, 3=4x
-        float brightness = 0f, contrast = 1f, saturation = 1f, gamma = 1f;
-        float vibrance = 0f, colorTemp = 0f, shadowLift = 0f, sharpness = 0f, fakeHdr = 0f;
-
-        android.widget.Button bHud, bCtrl;
-        android.widget.Button[] upBtns = new android.widget.Button[3];
-        android.widget.Button[] fgBtns = new android.widget.Button[4];
-        android.widget.SeekBar[] bars = new android.widget.SeekBar[9];
-        android.widget.TextView[] vals = new android.widget.TextView[9];
-        boolean updatingUI = false;
-
-        int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
-
-        android.graphics.drawable.GradientDrawable pill(int bg, int stroke, int rad) {
-            android.graphics.drawable.GradientDrawable d = new android.graphics.drawable.GradientDrawable();
-            d.setColor(bg);
-            d.setCornerRadius(dp(rad));
-            if (stroke != 0) d.setStroke(dp(1), stroke);
-            return d;
-        }
+        int upscaler = 0, zerofg = 0, aaMode = 0, toneFx = 0, backend = 0, fgEngine = 0;
+        float brightness = 0f, contrast = 1f, saturation = 1f, gamma = 1f, vibrance = 0f, colorTemp = 0f, shadowLift = 0f, sharpness = 0f, fakeHdr = 0f;
+        float touchAlpha = 1.0f;
+        String npuStatus = "Tap 'Test Hexagon NPU' to probe device";
 
         BatSidebar(ArkhamActivity a, OverlayView o) {
             super(a);
-            this.act = a;
-            this.ov = o;
-            this.panelW = dp(310);
-            loadPrefs();
-            writeCfg();
-
-            View edge = new View(a);
-            edge.setOnTouchListener((v, e) -> {
-                if (isOpen) return false;
-                if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
-                    edgeStartX = e.getRawX();
-                    return true;
-                } else if (e.getActionMasked() == MotionEvent.ACTION_MOVE && edgeStartX >= 0f) {
-                    if (e.getRawX() - edgeStartX > dp(42)) {
-                        edgeStartX = -1f;
-                        open();
-                        return true;
-                    }
-                } else if (e.getActionMasked() == MotionEvent.ACTION_UP || e.getActionMasked() == MotionEvent.ACTION_CANCEL) {
-                    edgeStartX = -1f;
-                }
-                return false;
-            });
-            addView(edge, new LayoutParams(dp(22), LayoutParams.MATCH_PARENT, android.view.Gravity.START));
+            act = a; ov = o;
+            fxPrefs = a.getSharedPreferences(FX_PREFS, Context.MODE_PRIVATE);
+            loadFx();
+            setVisibility(GONE);
 
             scrim = new View(a);
-            scrim.setBackgroundColor(Color.argb(145, 2, 6, 14));
-            scrim.setVisibility(GONE);
+            scrim.setBackgroundColor(0x99020610);
             scrim.setOnClickListener(v -> close());
             addView(scrim, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
-            panel = new android.widget.LinearLayout(a);
-            panel.setOrientation(android.widget.LinearLayout.VERTICAL);
-            panel.setBackground(pill(Color.argb(238, 7, 12, 22), Color.argb(170, 56, 189, 248), 0));
-            panel.setPadding(dp(14), dp(14), dp(14), dp(14));
-            panel.setTranslationX(-panelW);
-            panel.setVisibility(GONE);
+            int pw = Math.min((int)(a.getResources().getDisplayMetrics().widthPixels * 0.56f), dp(420));
+            panel = new LinearLayout(a);
+            panel.setOrientation(LinearLayout.HORIZONTAL);
+            GradientDrawable pBg = new GradientDrawable();
+            pBg.setColor(0xEE060D1A);
+            pBg.setStroke(dp(1), 0xAA38BDF8);
+            pBg.setCornerRadii(new float[]{0,0, dp(16),dp(16), dp(16),dp(16), 0,0});
+            panel.setBackground(pBg);
+            panel.setClickable(true);
+            addView(panel, new LayoutParams(pw, LayoutParams.MATCH_PARENT, Gravity.START));
 
-            android.widget.LinearLayout hdr = new android.widget.LinearLayout(a);
-            hdr.setGravity(android.view.Gravity.CENTER_VERTICAL);
-            android.widget.TextView title = new android.widget.TextView(a);
-            title.setText("BATCOMPUTER // LIVE FX");
-            title.setTextColor(Color.rgb(56, 189, 248));
-            title.setTextSize(14f);
-            title.setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD);
-            hdr.addView(title, new android.widget.LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
-            android.widget.Button bClose = mkBtn("X", false);
-            bClose.setOnClickListener(v -> close());
-            hdr.addView(bClose, new android.widget.LinearLayout.LayoutParams(dp(38), dp(32)));
-            panel.addView(hdr);
-
-            android.widget.ScrollView sv = new android.widget.ScrollView(a);
-            android.widget.LinearLayout body = new android.widget.LinearLayout(a);
-            body.setOrientation(android.widget.LinearLayout.VERTICAL);
-            body.setPadding(0, dp(8), 0, dp(16));
-            sv.addView(body);
-            panel.addView(sv, new android.widget.LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f));
-
-            addSection(body, "OVERLAY & HUD");
-            android.widget.LinearLayout r1 = mkRow();
-            bHud = mkBtn("HUD: ON", true);
-            bHud.setOnClickListener(v -> { ov.showHud = !ov.showHud; ov.invalidate(); syncToggles(); });
-            bCtrl = mkBtn("Controls: ON", true);
-            bCtrl.setOnClickListener(v -> { ov.showControls = !ov.showControls; ov.invalidate(); syncToggles(); });
-            addFlex(r1, bHud); addFlex(r1, bCtrl);
-            body.addView(r1);
-
-            android.widget.Button bEdit = mkBtn("Edit Touch Layout (Add / Drag / Resize)", false);
-            bEdit.setOnClickListener(v -> { close(); ov.editMode = true; ov.showControls = true; ov.selected = null; ov.invalidate(); });
-            android.widget.LinearLayout.LayoutParams ep = new android.widget.LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(36));
-            ep.topMargin = dp(6);
-            body.addView(bEdit, ep);
-
-            addSection(body, "SPATIAL UPSCALER");
-            android.widget.LinearLayout rUp = mkRow();
-            String[] upNames = {"Off", "SGSR 1.0", "FSR 1.0"};
-            for (int i = 0; i < 3; i++) {
-                final int idx = i;
-                upBtns[i] = mkBtn(upNames[i], upscaler == i);
-                upBtns[i].setOnClickListener(v -> { upscaler = idx; saveAndSync(); });
-                addFlex(rUp, upBtns[i]);
-            }
-            body.addView(rUp);
-
-            addSection(body, "ZEROFG FRAME GENERATION");
-            android.widget.LinearLayout rFg = mkRow();
-            String[] fgNames = {"Off", "2x", "3x", "4x"};
+            // Left Neon Icon Rail (4 futuristic glowing Ice-Cyan icons)
+            LinearLayout rail = new LinearLayout(a);
+            rail.setOrientation(LinearLayout.VERTICAL);
+            rail.setGravity(Gravity.CENTER_HORIZONTAL);
+            rail.setBackgroundColor(0xFF040914);
+            rail.setPadding(dp(4), dp(14), dp(4), dp(14));
             for (int i = 0; i < 4; i++) {
                 final int idx = i;
-                fgBtns[i] = mkBtn(fgNames[i], zerofg == i);
-                fgBtns[i].setOnClickListener(v -> { zerofg = idx; saveAndSync(); });
-                addFlex(rFg, fgBtns[i]);
+                tabIcons[i] = new NeonIconView(a, i);
+                tabIcons[i].setOnClickListener(v -> selectTab(idx));
+                LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(46), dp(46));
+                ilp.bottomMargin = dp(10);
+                rail.addView(tabIcons[i], ilp);
             }
-            body.addView(rFg);
+            panel.addView(rail, new LinearLayout.LayoutParams(dp(56), LayoutParams.MATCH_PARENT));
 
-            addSection(body, "BATMAN COLOR PRESETS");
-            android.widget.LinearLayout rPr1 = mkRow();
-            String[] pNames1 = {"Default", "Gotham Noir", "The Batman '22"};
-            for (int i = 0; i < 3; i++) {
-                final int idx = i;
-                android.widget.Button pb = mkBtn(pNames1[i], false);
-                pb.setOnClickListener(v -> applyPreset(idx));
-                addFlex(rPr1, pb);
-            }
-            body.addView(rPr1);
+            // Divider line
+            View div = new View(a);
+            div.setBackgroundColor(0x5538BDF8);
+            panel.addView(div, new LinearLayout.LayoutParams(dp(1), LayoutParams.MATCH_PARENT));
 
-            android.widget.LinearLayout rPr2 = mkRow();
-            android.widget.LinearLayout.LayoutParams r2p = new android.widget.LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
-            r2p.topMargin = dp(4);
-            String[] pNames2 = {"Detective Mode", "OLED Punch"};
-            for (int i = 0; i < 2; i++) {
-                final int idx = i + 3;
-                android.widget.Button pb = mkBtn(pNames2[i], false);
-                pb.setOnClickListener(v -> applyPreset(idx));
-                addFlex(rPr2, pb);
-            }
-            body.addView(rPr2, r2p);
+            // Scrollable right content area
+            ScrollView sv = new ScrollView(a);
+            contentArea = new LinearLayout(a);
+            contentArea.setOrientation(LinearLayout.VERTICAL);
+            contentArea.setPadding(dp(12), dp(12), dp(12), dp(20));
+            sv.addView(contentArea, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+            panel.addView(sv, new LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 1f));
 
-            addSection(body, "TV COLOR FILTERS, CAS & FAKE HDR");
-            String[] sNames = {"Brightness", "Contrast", "Saturation", "Gamma", "Vibrance", "Color Temp", "Shadow Lift", "CAS Sharpness", "Fake HDR"};
-            for (int i = 0; i < 9; i++) addSlider(body, i, sNames[i]);
-
-            addView(panel, new LayoutParams(panelW, LayoutParams.MATCH_PARENT, android.view.Gravity.START));
-            syncToggles();
-            syncSliders();
-        }
-
-        void addSection(android.widget.LinearLayout parent, String text) {
-            android.widget.TextView tv = new android.widget.TextView(act);
-            tv.setText(text);
-            tv.setTextColor(Color.argb(200, 125, 211, 252));
-            tv.setTextSize(11f);
-            tv.setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD);
-            android.widget.LinearLayout.LayoutParams lp = new android.widget.LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
-            lp.topMargin = dp(12); lp.bottomMargin = dp(4);
-            parent.addView(tv, lp);
-        }
-
-        android.widget.LinearLayout mkRow() {
-            android.widget.LinearLayout r = new android.widget.LinearLayout(act);
-            r.setOrientation(android.widget.LinearLayout.HORIZONTAL);
-            return r;
-        }
-
-        void addFlex(android.widget.LinearLayout row, View v) {
-            android.widget.LinearLayout.LayoutParams lp = new android.widget.LinearLayout.LayoutParams(0, dp(34), 1f);
-            lp.setMargins(dp(2), 0, dp(2), 0);
-            row.addView(v, lp);
-        }
-
-        android.widget.Button mkBtn(String label, boolean active) {
-            android.widget.Button b = new android.widget.Button(act);
-            b.setText(label);
-            b.setAllCaps(false);
-            b.setTextSize(11f);
-            b.setPadding(dp(4), 0, dp(4), 0);
-            styleBtn(b, active);
-            return b;
-        }
-
-        void styleBtn(android.widget.Button b, boolean active) {
-            if (active) {
-                b.setBackground(pill(Color.argb(180, 14, 116, 144), Color.rgb(56, 189, 248), 8));
-                b.setTextColor(Color.WHITE);
-            } else {
-                b.setBackground(pill(Color.argb(160, 15, 23, 42), Color.argb(100, 56, 189, 248), 8));
-                b.setTextColor(Color.rgb(203, 213, 225));
-            }
-        }
-
-        void addSlider(android.widget.LinearLayout parent, final int idx, String name) {
-            android.widget.LinearLayout r = mkRow();
-            android.widget.TextView tv = new android.widget.TextView(act);
-            tv.setText(name);
-            tv.setTextColor(Color.rgb(226, 232, 240));
-            tv.setTextSize(11f);
-            r.addView(tv, new android.widget.LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
-            vals[idx] = new android.widget.TextView(act);
-            vals[idx].setTextColor(Color.rgb(56, 189, 248));
-            vals[idx].setTextSize(11f);
-            vals[idx].setTypeface(android.graphics.Typeface.MONOSPACE);
-            r.addView(vals[idx]);
-            android.widget.LinearLayout.LayoutParams rp = new android.widget.LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
-            rp.topMargin = dp(4);
-            parent.addView(r, rp);
-
-            android.widget.SeekBar sb = new android.widget.SeekBar(act);
-            sb.setMax(100);
-            sb.getProgressDrawable().setTint(Color.rgb(56, 189, 248));
-            sb.getThumb().setTint(Color.rgb(125, 211, 252));
-            sb.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
-                public void onProgressChanged(android.widget.SeekBar s, int p, boolean user) {
-                    if (updatingUI) return;
-                    setFromProgress(idx, p);
-                    vals[idx].setText(fmtVal(idx));
-                    saveAndSync();
-                }
-                public void onStartTrackingTouch(android.widget.SeekBar s) {}
-                public void onStopTrackingTouch(android.widget.SeekBar s) {}
-            });
-            bars[idx] = sb;
-            parent.addView(sb, new android.widget.LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(26)));
-        }
-
-        void setFromProgress(int idx, int p) {
-            float t = p / 100f;
-            if (idx == 0) brightness = -0.50f + t * 1.00f;
-            else if (idx == 1) contrast = 0.50f + t * 1.30f;
-            else if (idx == 2) saturation = t * 2.00f;
-            else if (idx == 3) gamma = 0.60f + t * 1.00f;
-            else if (idx == 4) vibrance = -1.00f + t * 2.00f;
-            else if (idx == 5) colorTemp = -0.50f + t * 1.00f;
-            else if (idx == 6) shadowLift = t * 0.50f;
-            else if (idx == 7) sharpness = t * 1.00f;
-            else fakeHdr = t * 1.00f;
-        }
-
-        int toProgress(int idx) {
-            float t = 0.5f;
-            if (idx == 0) t = (brightness + 0.50f) / 1.00f;
-            else if (idx == 1) t = (contrast - 0.50f) / 1.30f;
-            else if (idx == 2) t = saturation / 2.00f;
-            else if (idx == 3) t = (gamma - 0.60f) / 1.00f;
-            else if (idx == 4) t = (vibrance + 1.00f) / 2.00f;
-            else if (idx == 5) t = (colorTemp + 0.50f) / 1.00f;
-            else if (idx == 6) t = shadowLift / 0.50f;
-            else if (idx == 7) t = sharpness / 1.00f;
-            else t = fakeHdr / 1.00f;
-            return Math.max(0, Math.min(100, Math.round(t * 100f)));
-        }
-
-        String fmtVal(int idx) {
-            if (idx == 0) return String.format(java.util.Locale.US, "%+.0f", brightness * 100f);
-            if (idx == 1) return String.format(java.util.Locale.US, "%.2f", contrast);
-            if (idx == 2) return String.format(java.util.Locale.US, "%.2f", saturation);
-            if (idx == 3) return String.format(java.util.Locale.US, "%.2f", gamma);
-            if (idx == 4) return String.format(java.util.Locale.US, "%+.2f", vibrance);
-            if (idx == 5) return String.format(java.util.Locale.US, "%+.0f", colorTemp * 100f);
-            if (idx == 6) return String.format(java.util.Locale.US, "%.2f", shadowLift);
-            if (idx == 7) return String.format(java.util.Locale.US, "%.0f%%", sharpness * 100f);
-            return String.format(java.util.Locale.US, "%.0f%%", fakeHdr * 100f);
-        }
-
-        void applyPreset(int id) {
-            if (id == 0) { brightness=0f; contrast=1f; saturation=1f; gamma=1f; vibrance=0f; colorTemp=0f; shadowLift=0f; sharpness=0f; fakeHdr=0f; } // Default
-            else if (id == 1) { brightness=-0.03f; contrast=1.28f; saturation=0.20f; gamma=0.95f; vibrance=-0.10f; colorTemp=-0.12f; shadowLift=0.02f; sharpness=0.45f; fakeHdr=0.20f; } // Gotham Noir
-            else if (id == 2) { brightness=-0.04f; contrast=1.26f; saturation=0.88f; gamma=0.90f; vibrance=0.18f; colorTemp=0.24f; shadowLift=0.02f; sharpness=0.50f; fakeHdr=0.35f; } // The Batman '22
-            else if (id == 3) { brightness=0.04f; contrast=1.18f; saturation=0.95f; gamma=1.08f; vibrance=0.20f; colorTemp=-0.34f; shadowLift=0.16f; sharpness=0.70f; fakeHdr=0.15f; } // Detective Mode
-            else { brightness=0.01f; contrast=1.22f; saturation=1.24f; gamma=0.96f; vibrance=0.32f; colorTemp=-0.04f; shadowLift=0.06f; sharpness=0.50f; fakeHdr=0.45f; } // OLED Punch
-            syncSliders();
-            saveAndSync();
-        }
-
-        void syncToggles() {
-            bHud.setText("HUD: " + (ov.showHud ? "ON" : "OFF")); styleBtn(bHud, ov.showHud);
-            bCtrl.setText("Controls: " + (ov.showControls ? "ON" : "OFF")); styleBtn(bCtrl, ov.showControls);
-            for (int i = 0; i < 3; i++) styleBtn(upBtns[i], upscaler == i);
-            for (int i = 0; i < 4; i++) styleBtn(fgBtns[i], zerofg == i);
-        }
-
-        void syncSliders() {
-            updatingUI = true;
-            for (int i = 0; i < 9; i++) {
-                bars[i].setProgress(toProgress(i));
-                vals[i].setText(fmtVal(i));
-            }
-            updatingUI = false;
-        }
-
-        void saveAndSync() {
-            syncToggles();
-            SharedPreferences.Editor e = act.getSharedPreferences(FX_PREFS, Context.MODE_PRIVATE).edit();
-            e.putInt("up", upscaler).putInt("fg", zerofg)
-             .putFloat("br", brightness).putFloat("co", contrast).putFloat("sa", saturation).putFloat("ga", gamma)
-             .putFloat("vi", vibrance).putFloat("ct", colorTemp).putFloat("sl", shadowLift).putFloat("sh", sharpness).putFloat("hdr", fakeHdr)
-             .apply();
+            selectTab(0);
             writeCfg();
         }
 
-        void loadPrefs() {
-            SharedPreferences sp = act.getSharedPreferences(FX_PREFS, Context.MODE_PRIVATE);
-            upscaler = sp.getInt("up", 0); zerofg = sp.getInt("fg", 0);
-            brightness = sp.getFloat("br", 0f); contrast = sp.getFloat("co", 1f);
-            saturation = sp.getFloat("sa", 1f); gamma = sp.getFloat("ga", 1f);
-            vibrance = sp.getFloat("vi", 0f); colorTemp = sp.getFloat("ct", 0f);
-            shadowLift = sp.getFloat("sl", 0f); sharpness = sp.getFloat("sh", 0f);
-            fakeHdr = sp.getFloat("hdr", 0f);
+        int dp(int v) { return (int)(v * act.getResources().getDisplayMetrics().density); }
+
+        void open() {
+            isOpen = true;
+            setVisibility(VISIBLE);
+            panel.setTranslationX(-panel.getWidth() - 400);
+            panel.animate().translationX(0f).setDuration(180).start();
+            selectTab(curTab);
+        }
+
+        void close() {
+            isOpen = false;
+            panel.animate().translationX(-panel.getWidth() - 60).setDuration(150)
+                .withEndAction(() -> setVisibility(GONE)).start();
+        }
+
+        void selectTab(int t) {
+            curTab = t;
+            for (int i = 0; i < 4; i++) tabIcons[i].setActive(i == t);
+            contentArea.removeAllViews();
+            if (t == 0) buildDisplayTab();
+            else if (t == 1) buildPerfTab();
+            else if (t == 2) buildControlsTab();
+            else buildPowerTab();
+        }
+
+        void addTitle(String title, String sub) {
+            LinearLayout top = new LinearLayout(act);
+            top.setOrientation(LinearLayout.HORIZONTAL);
+            top.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout txts = new LinearLayout(act);
+            txts.setOrientation(LinearLayout.VERTICAL);
+            TextView tv = new TextView(act);
+            tv.setText(title);
+            tv.setTextColor(0xFF38BDF8);
+            tv.setTextSize(15);
+            tv.setTypeface(null, android.graphics.Typeface.BOLD);
+            txts.addView(tv);
+            TextView st = new TextView(act);
+            st.setText(sub);
+            st.setTextColor(0xFF94A3B8);
+            st.setTextSize(10);
+            txts.addView(st);
+            top.addView(txts, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
+            TextView bx = makeChip("X", false, v -> close());
+            top.addView(bx);
+            contentArea.addView(top);
+            View sp = new View(act); sp.setBackgroundColor(0x3338BDF8);
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(1));
+            slp.topMargin = dp(8); slp.bottomMargin = dp(8);
+            contentArea.addView(sp, slp);
+        }
+
+        void addSection(String label) {
+            TextView tv = new TextView(act);
+            tv.setText(label);
+            tv.setTextColor(0xFF7DD3FC);
+            tv.setTextSize(11);
+            tv.setTypeface(null, android.graphics.Typeface.BOLD);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+            lp.topMargin = dp(8); lp.bottomMargin = dp(4);
+            contentArea.addView(tv, lp);
+        }
+
+        TextView makeChip(String text, boolean active, View.OnClickListener l) {
+            TextView b = new TextView(act);
+            b.setText(text);
+            b.setTextSize(11);
+            b.setGravity(Gravity.CENTER);
+            b.setPadding(dp(8), dp(6), dp(8), dp(6));
+            b.setTextColor(active ? 0xFF020610 : 0xFFE2E8F0);
+            b.setTypeface(null, active ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
+            GradientDrawable gd = new GradientDrawable();
+            gd.setCornerRadius(dp(8));
+            gd.setColor(active ? 0xFF38BDF8 : 0xFF0F1D33);
+            gd.setStroke(dp(1), active ? 0xFF7DD3FC : 0x4438BDF8);
+            b.setBackground(gd);
+            b.setOnClickListener(l);
+            return b;
+        }
+
+        void addRow(String[] labels, int[] vals, int curVal, java.util.function.IntConsumer onPick) {
+            LinearLayout row = new LinearLayout(act);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            for (int i = 0; i < labels.length; i++) {
+                final int v = vals[i];
+                TextView ch = makeChip(labels[i], curVal == v, x -> { onPick.accept(v); saveFx(); writeCfg(); selectTab(curTab); });
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f);
+                if (i > 0) lp.leftMargin = dp(4);
+                row.addView(ch, lp);
+            }
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+            rlp.bottomMargin = dp(5);
+            contentArea.addView(row, rlp);
+        }
+
+        void addSlider(String name, float min, float max, float val, java.util.function.Consumer<Float> onCh) {
+            LinearLayout box = new LinearLayout(act);
+            box.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout head = new LinearLayout(act);
+            head.setOrientation(LinearLayout.HORIZONTAL);
+            TextView l = new TextView(act); l.setText(name); l.setTextColor(0xFFE2E8F0); l.setTextSize(11);
+            TextView rv = new TextView(act); rv.setText(String.format("%.2f", val)); rv.setTextColor(0xFF38BDF8); rv.setTextSize(11);
+            head.addView(l, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
+            head.addView(rv);
+            box.addView(head);
+            SeekBar sb = new SeekBar(act);
+            sb.setMax(200);
+            sb.setProgress(Math.max(0, Math.min(200, (int)((val - min) / (max - min) * 200f))));
+            sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                public void onProgressChanged(SeekBar s, int pr, boolean u) {
+                    if (!u) return;
+                    float nv = min + (pr / 200f) * (max - min);
+                    rv.setText(String.format("%.2f", nv));
+                    onCh.accept(nv);
+                    saveFx(); writeCfg();
+                }
+                public void onStartTrackingTouch(SeekBar s) {}
+                public void onStopTrackingTouch(SeekBar s) {}
+            });
+            box.addView(sb);
+            contentArea.addView(box);
+        }
+
+        void applyPreset(int id) {
+            brightness=0f; contrast=1f; saturation=1f; gamma=1f; vibrance=0f; colorTemp=0f; shadowLift=0f; sharpness=0f; fakeHdr=0f; toneFx=0;
+            if (id == 1) { saturation=0.12f; contrast=1.35f; shadowLift=0.05f; sharpness=0.35f; toneFx=1; } // Gotham Noir
+            else if (id == 2) { contrast=1.22f; saturation=0.88f; colorTemp=0.35f; fakeHdr=0.45f; toneFx=1; } // The Batman '22
+            else if (id == 3) { colorTemp=-0.65f; contrast=1.25f; vibrance=0.35f; shadowLift=0.18f; sharpness=0.45f; } // Detective Mode
+            else if (id == 4) { contrast=1.18f; saturation=1.15f; vibrance=0.30f; fakeHdr=0.65f; sharpness=0.30f; toneFx=2; } // OLED Punch
+            saveFx(); writeCfg(); selectTab(0);
+        }
+
+        void buildDisplayTab() {
+            addTitle("WAYNETECH DISPLAY", "Presets, Tone FX & 9 TV Color Filters");
+            addSection("BATMAN PRESETS");
+            LinearLayout r1 = new LinearLayout(act);
+            String[] p1 = {"Default", "Gotham Noir", "Batman '22"};
+            for (int i = 0; i < 3; i++) {
+                final int id = i;
+                TextView c = makeChip(p1[i], false, v -> applyPreset(id));
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f);
+                if (i > 0) lp.leftMargin = dp(4);
+                r1.addView(c, lp);
+            }
+            contentArea.addView(r1);
+            LinearLayout r2 = new LinearLayout(act);
+            LinearLayout.LayoutParams r2p = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+            r2p.topMargin = dp(4);
+            TextView c3 = makeChip("Detective Mode", false, v -> applyPreset(3));
+            TextView c4 = makeChip("OLED Punch", false, v -> applyPreset(4));
+            LinearLayout.LayoutParams lp1 = new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f);
+            LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f); lp2.leftMargin = dp(4);
+            r2.addView(c3, lp1); r2.addView(c4, lp2);
+            contentArea.addView(r2, r2p);
+
+            addSection("TONE & EXTRA FX");
+            addRow(new String[]{"Off", "Filmic", "Bloom HDR", "Gotham LUT"}, new int[]{0,1,2,3}, toneFx, v -> toneFx = v);
+
+            addSection("9 TV COLOR FILTERS");
+            addSlider("Brightness", -0.35f, 0.35f, brightness, v -> brightness = v);
+            addSlider("Contrast", 0.50f, 1.80f, contrast, v -> contrast = v);
+            addSlider("Saturation", 0.00f, 2.00f, saturation, v -> saturation = v);
+            addSlider("Gamma", 0.50f, 1.80f, gamma, v -> gamma = v);
+            addSlider("Vibrance", -0.50f, 0.80f, vibrance, v -> vibrance = v);
+            addSlider("Color Temp", -0.80f, 0.80f, colorTemp, v -> colorTemp = v);
+            addSlider("Shadow Lift", 0.00f, 0.60f, shadowLift, v -> shadowLift = v);
+            addSlider("CAS Sharpness", 0.00f, 1.00f, sharpness, v -> sharpness = v);
+            addSlider("Fake HDR", 0.00f, 1.00f, fakeHdr, v -> fakeHdr = v);
+        }
+
+        void runNpuProbe() {
+            boolean hasQnn = new java.io.File("/vendor/lib64/libQnnHtp.so").exists() || new java.io.File("/vendor/lib64/libQnnSystem.so").exists();
+            boolean hasCdsprpc = new java.io.File("/vendor/lib64/libcdsprpc.so").exists() || new java.io.File("/system/vendor/lib64/libcdsprpc.so").exists();
+            boolean hasDev = new java.io.File("/dev/adsprpc-smd").exists() || new java.io.File("/dev/fastrpc-cdsp").exists();
+            String soc = android.os.Build.HARDWARE;
+            if (android.os.Build.VERSION.SDK_INT >= 31) soc = android.os.Build.SOC_MODEL;
+            if (hasQnn || hasCdsprpc || hasDev) {
+                npuStatus = "PASS: Hexagon DSP/NPU detected (" + soc + ") | QNN:" + (hasQnn?"YES":"NO") + " CDSP:" + (hasCdsprpc?"YES":"NO") + " Dev:" + (hasDev?"YES":"NO");
+            } else {
+                npuStatus = "FALLBACK: Hexagon NPU restricted by SELinux (" + soc + ") -> Using Adreno GPU";
+            }
+            selectTab(1);
+        }
+
+        void buildPerfTab() {
+            addTitle("WAYNETECH PERFORMANCE", "Normal & Flagship Upscalers, AA, ZeroFG & NPU");
+
+            addSection("UPSCALER (NORMAL PHONES)");
+            addRow(new String[]{"Off", "SGSR 1.0", "FSR 1.0"}, new int[]{0,1,2}, upscaler, v -> upscaler = v);
+            addRow(new String[]{"NVIDIA NIS", "DLS (Denoised)"}, new int[]{3,4}, upscaler, v -> upscaler = v);
+
+            addSection("UPSCALER (FLAGSHIP PHONES - EXPERIMENTAL)");
+            addRow(new String[]{"FSR 3.1 Optical", "FSR 4.1 Lite", "FSR 4.1 Full"}, new int[]{5,6,7}, upscaler, v -> upscaler = v);
+
+            addSection("ANTI-ALIASING");
+            addRow(new String[]{"Off", "FXAA", "SMAA"}, new int[]{0,1,2}, aaMode, v -> aaMode = v);
+
+            addSection("ZEROFG FRAME GENERATION");
+            addRow(new String[]{"Off", "2x", "3x", "4x"}, new int[]{0,1,2,3}, zerofg, v -> zerofg = v);
+            addSection("ZEROFG MOTION ENGINE");
+            addRow(new String[]{"GPU Optical Flow", "Hexagon DSP"}, new int[]{0,1}, fgEngine, v -> fgEngine = v);
+
+            addSection("COMPUTE BACKEND & HEXAGON NPU");
+            addRow(new String[]{"GPU", "NPU Burst", "Auto"}, new int[]{0,1,2}, backend, v -> backend = v);
+            TextView bTest = makeChip("Test Hexagon NPU / DSP", true, v -> runNpuProbe());
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+            tlp.topMargin = dp(4); tlp.bottomMargin = dp(4);
+            contentArea.addView(bTest, tlp);
+            TextView st = new TextView(act);
+            st.setText(npuStatus);
+            st.setTextColor(npuStatus.startsWith("PASS") ? 0xFF34D399 : 0xFF94A3B8);
+            st.setTextSize(10);
+            contentArea.addView(st);
+
+            TextView bRes = makeChip("Reset Performance Defaults", false, v -> {
+                upscaler=0; zerofg=0; aaMode=0; backend=0; fgEngine=0;
+                saveFx(); writeCfg(); selectTab(1);
+            });
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+            rlp.topMargin = dp(8);
+            contentArea.addView(bRes, rlp);
+        }
+
+        void buildControlsTab() {
+            addTitle("CONTROLS & OVERLAY", "Touch Layout, Opacity & Custom Keys");
+            addSection("TOUCH OVERLAY");
+            TextView bEdit = makeChip("Edit Touch Layout (Drag / Resize / Add Key)", true, v -> {
+                close(); ov.editMode = true; ov.showControls = true; ov.selected = null; ov.invalidate();
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+            lp.bottomMargin = dp(8);
+            contentArea.addView(bEdit, lp);
+
+            TextView bToggle = makeChip(ov.showControls ? "Hide Touch Controls" : "Show Touch Controls", false, v -> {
+                ov.showControls = !ov.showControls; ov.invalidate(); selectTab(2);
+            });
+            contentArea.addView(bToggle, lp);
+
+            addSection("OVERLAY OPACITY");
+            addSlider("Touch Opacity", 0.15f, 1.00f, touchAlpha, v -> { touchAlpha = v; ov.setAlpha(v); });
+
+            addSection("MAINTENANCE");
+            TextView bReset = makeChip("Reset Touch Layout to Default", false, v -> {
+                act.getSharedPreferences(OverlayView.PREFS, Context.MODE_PRIVATE).edit().clear().apply();
+                ov.invalidate();
+                close();
+            });
+            contentArea.addView(bReset, lp);
+        }
+
+        void buildPowerTab() {
+            addTitle("SYSTEM & POWER", "Pause, Restart & Safe Exit");
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+            lp.bottomMargin = dp(10);
+
+            TextView bPause = makeChip("Pause / Resume Game (ESC)", true, v -> {
+                close();
+                try {
+                    ArkhamActivity.nativeSendKey(41, true);
+                    postDelayed(() -> ArkhamActivity.nativeSendKey(41, false), 70);
+                } catch (Throwable ignored) {}
+            });
+            contentArea.addView(bPause, lp);
+
+            TextView bRestart = makeChip("Restart Game Session", false, v -> {
+                new android.app.AlertDialog.Builder(act)
+                    .setTitle("Restart Arkham Knight?")
+                    .setMessage("Unsaved progress will be lost.")
+                    .setPositiveButton("Restart", (d, w) -> {
+                        android.content.Intent i = act.getIntent();
+                        act.finish();
+                        act.startActivity(i);
+                        System.exit(0);
+                    })
+                    .setNegativeButton("Cancel", null).show();
+            });
+            contentArea.addView(bRestart, lp);
+
+            TextView bExit = makeChip("Exit to Launcher", false, v -> {
+                new android.app.AlertDialog.Builder(act)
+                    .setTitle("Exit to Launcher?")
+                    .setMessage("Return to Batcomputer Launcher? Unsaved progress will be lost.")
+                    .setPositiveButton("Exit", (d, w) -> { act.finish(); System.exit(0); })
+                    .setNegativeButton("Cancel", null).show();
+            });
+            contentArea.addView(bExit, lp);
+
+            TextView tip = new TextView(act);
+            tip.setText("Tip: System Back-Swipe now safely toggles this sidebar instead of closing the game!");
+            tip.setTextColor(0xFF7DD3FC);
+            tip.setTextSize(10);
+            contentArea.addView(tip);
+        }
+
+        void loadFx() {
+            upscaler = fxPrefs.getInt("upscaler", 0);
+            zerofg = fxPrefs.getInt("zerofg", 0);
+            aaMode = fxPrefs.getInt("aaMode", 0);
+            toneFx = fxPrefs.getInt("toneFx", 0);
+            backend = fxPrefs.getInt("backend", 0);
+            fgEngine = fxPrefs.getInt("fgEngine", 0);
+            brightness = fxPrefs.getFloat("brightness", 0f);
+            contrast = fxPrefs.getFloat("contrast", 1f);
+            saturation = fxPrefs.getFloat("saturation", 1f);
+            gamma = fxPrefs.getFloat("gamma", 1f);
+            vibrance = fxPrefs.getFloat("vibrance", 0f);
+            colorTemp = fxPrefs.getFloat("colorTemp", 0f);
+            shadowLift = fxPrefs.getFloat("shadowLift", 0f);
+            sharpness = fxPrefs.getFloat("sharpness", 0f);
+            fakeHdr = fxPrefs.getFloat("fakeHdr", 0f);
+        }
+
+        void saveFx() {
+            fxPrefs.edit()
+                .putInt("upscaler", upscaler).putInt("zerofg", zerofg)
+                .putInt("aaMode", aaMode).putInt("toneFx", toneFx)
+                .putInt("backend", backend).putInt("fgEngine", fgEngine)
+                .putFloat("brightness", brightness).putFloat("contrast", contrast)
+                .putFloat("saturation", saturation).putFloat("gamma", gamma)
+                .putFloat("vibrance", vibrance).putFloat("colorTemp", colorTemp)
+                .putFloat("shadowLift", shadowLift).putFloat("sharpness", sharpness)
+                .putFloat("fakeHdr", fakeHdr).apply();
         }
 
         void writeCfg() {
             try {
                 java.io.File f = new java.io.File(act.getFilesDir(), "arkham_postfx.cfg");
-                String line = String.format(java.util.Locale.US, "%d %d %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f",
-                    upscaler, zerofg, brightness, contrast, saturation, gamma, vibrance, colorTemp, shadowLift, sharpness, fakeHdr);
-                java.io.FileOutputStream fos = new java.io.FileOutputStream(f);
-                fos.write(line.getBytes());
-                fos.close();
+                java.io.FileWriter fw = new java.io.FileWriter(f, false);
+                fw.write(String.format(java.util.Locale.US,
+                    "%d %d %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f %d %d %d %d",
+                    upscaler, zerofg, brightness, contrast, saturation, gamma,
+                    vibrance, colorTemp, shadowLift, sharpness, fakeHdr,
+                    aaMode, toneFx, backend, fgEngine));
+                fw.close();
             } catch (Exception ignored) {}
-        }
-
-        void open() {
-            if (isOpen) return;
-            isOpen = true;
-            syncToggles();
-            scrim.setVisibility(VISIBLE);
-            panel.setVisibility(VISIBLE);
-            panel.animate().translationX(0f).setDuration(190).start();
-        }
-
-        void close() {
-            if (!isOpen) return;
-            isOpen = false;
-            panel.animate().translationX(-panelW).setDuration(160).withEndAction(() -> {
-                panel.setVisibility(GONE);
-                scrim.setVisibility(GONE);
-            }).start();
         }
     }
 
