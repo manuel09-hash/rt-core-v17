@@ -17,7 +17,7 @@ static void zfg_file_log(const char* fmt, ...) {
   FILE* f = std::fopen("/sdcard/Download/ArkhamKnightRecomp/zerofg.log", "a");
   if (!f) return;
   va_list ap; va_start(ap, fmt);
-  std::vfprintf(f, fmt, ap);
+  std::vfprintf(f, fmt, ap); std::fputc(10, f);
   std::fprintf(f, "");
   va_end(ap);
   std::fclose(f);
@@ -219,12 +219,19 @@ static bool initOnce(const HostInfo& host) {
   ci.vulkan.device = host.device;
   ci.vulkan.get_instance_proc_addr = host.getInstanceProcAddr;
   ci.mode = zerofg::Mode::kReallyZero;
-  ci.backend = zerofg::Backend::kCompat;
+  ci.backend = zerofg::Backend::kAuto;
   ci.frame_context_count = 4;
-  ci.capabilities.effective_api_version = VK_API_VERSION_1_1;
+  ci.capabilities.effective_api_version = VK_API_VERSION_1_3;
+  ci.capabilities.synchronization2_enabled = true;
+  ci.capabilities.shader_storage_image_extended_formats_enabled = true;
 
   zerofg::Status st = zerofg::Status::kSuccess;
   g_st.interp = zerofg::Interpolator::Create(ci, &st);
+  if (!g_st.interp || st != zerofg::Status::kSuccess) {
+    ZFG_LOG("ZeroFG kAuto failed (status=%d), trying kCompat...", (int)st);
+    ci.backend = zerofg::Backend::kCompat;
+    g_st.interp = zerofg::Interpolator::Create(ci, &st);
+  }
   if (!g_st.interp) {
     ZFG_LOG("ZeroFG v1.3.0 Create failed (status=%d)", (int)st);
     g_st.failed = true;
