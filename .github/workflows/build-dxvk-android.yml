@@ -3,6 +3,9 @@ name: Build DXVK-Native Android ARM64
 on:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-dxvk:
     runs-on: ubuntu-latest
@@ -94,8 +97,10 @@ jobs:
           python3 win64/tools/gen_d3d11.py dxvk/include/native/directx out/include/d3d11_thunks.h
           ls -lh out/lib/ out/include/d3d11_thunks.h
 
-      - name: Upload DXVK-Native Android ARM64
-        uses: actions/upload-artifact@v4
-        with:
-          name: dxvk-android-arm64
-          path: out/
+      - name: Upload DXVK-Native Android ARM64 to Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tar -czf dxvk-android-arm64.tar.gz -C out .
+          gh release view latest-build >/dev/null 2>&1 || gh release create latest-build --title 'Latest Build' --notes 'Rolling automated build'
+          gh release upload latest-build dxvk-android-arm64.tar.gz --clobber

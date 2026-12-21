@@ -97,3 +97,6 @@ anw = ' { void* al = dlopen("libandroid.so", RTLD_LAZY); auto gw = al ? (int32_t
 ws = ws.replace(k, k + anw, 1)
 open(wp, 'w').write(ws)
 print('diag patched')
+
+import os, runpy
+runpy.run_path(os.path.join(os.path.dirname(__file__), 'patch_dxvk_postfx.py'))
