@@ -30,7 +30,7 @@ if os.path.exists(wsi_p):
             )
             ws = ws[:m.start()] + inject + ws[m.end():]
             open(wsi_p, "w").write(ws)
-            print("OK [A] Native ANativeWindow swapchain resolution enabled!")
+            print("OK [A] Native ANativeWindow swapchain enabled!")
 
 # B. Wire REAL ZeroFGLabs/ZeroFG v1.3.0 into dxvk_presenter.cpp
 shutil.copy("../android/ak_zerofg_bridge.h", "src/dxvk/ak_zerofg_bridge.h")
@@ -41,12 +41,16 @@ mb = open(mbuild).read()
 if "ak_zerofg_bridge.cpp" not in mb:
     mb = mb.replace("'dxvk_presenter.cpp',", "'dxvk_presenter.cpp'," + NL + "  'ak_zerofg_bridge.cpp',")
     open(mbuild, "w").write(mb)
-    print("OK [B1] Added ak_zerofg_bridge.cpp to src/dxvk/meson.build")
 
 pres_p = "src/dxvk/dxvk_presenter.cpp"
 ps = open(pres_p).read()
 if "ak_zerofg_bridge.h" not in ps:
     ps = '#include "ak_zerofg_bridge.h"' + NL + ps
+    # Ensure swapchain images allow TRANSFER_SRC for ZeroFG frame capture
+    ps = ps.replace(
+        "| VK_IMAGE_USAGE_TRANSFER_DST_BIT;",
+        "| VK_IMAGE_USAGE_TRANSFER_DST_BIT | (caps.surfaceCapabilities.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT);"
+    )
     m = re.search(r'(VkResult\s+status\s*=\s*m_vkd->vkQueuePresentKHR\s*\()', ps)
     assert m, "vkQueuePresentKHR not found in dxvk_presenter.cpp"
     hook = (
@@ -57,23 +61,26 @@ if "ak_zerofg_bridge.h" not in ps:
         "      zhost.device = m_vkd->device();" + NL +
         "      zhost.queue = m_device->queues().graphics.queueHandle;" + NL +
         "      zhost.queueFamily = m_device->queues().graphics.queueFamily;" + NL +
-        "      zhost.getInstanceProcAddr = m_vki->loader()->sym();" + NL +
+        "      zhost.getInstanceProcAddr = m_vki->vkGetInstanceProcAddr;" + NL +
         "      std::vector<VkImage> zImgs;" + NL +
         "      zImgs.reserve(m_images.size());" + NL +
-        "      for (const auto& im : m_images) zImgs.push_back(im.image);" + NL +
-        "      VkSemaphore zWait = waitSemaphore;" + NL +
-        "      ak_zfg::onPresent(zhost, m_swapchain, m_images[m_imageIndex].image, m_info.format.format, m_info.imageExtent, zImgs.data(), (uint32_t)zImgs.size(), &zWait);" + NL +
+        "      for (const auto& im : m_images) zImgs.push_back(im->handle());" + NL +
+        "      auto ext3 = m_images[m_imageIndex]->info().extent;" + NL +
+        "      VkExtent2D zExt = { ext3.width, ext3.height };" + NL +
+        "      VkSemaphore zWait = currSync.present;" + NL +
+        "      ak_zfg::onPresent(zhost, m_swapchain, m_images[m_imageIndex]->handle(), m_images[m_imageIndex]->info().format, zExt, zImgs.data(), (uint32_t)zImgs.size(), &zWait);" + NL +
         "      if (zWait == VK_NULL_HANDLE) { info.waitSemaphoreCount = 0; info.pWaitSemaphores = nullptr; }" + NL +
         "    }" + NL +
         "    "
     )
     ps = ps[:m.start()] + hook + ps[m.start():]
     open(pres_p, "w").write(ps)
-    print("OK [B2] Wired REAL ZeroFG v1.3.0 into dxvk_presenter.cpp!")
+    print("OK [B] Wired REAL ZeroFG v1.3.0 into dxvk_presenter.cpp!")
 
 # C. REAL Upstream SGSR 1.0 + AMD FSR 1.0 EASU/RCAS + NVIDIA NIS in DxvkSwapchainBlitter
 hdr_p = "src/dxvk/dxvk_swapchain_blitter.h"
 cpp_p = "src/dxvk/dxvk_swapchain_blitter.cpp"
+comm_p = "src/dxvk/shaders/dxvk_present_common.glsl"
 frag_p = "src/dxvk/shaders/dxvk_present_frag_blit.frag"
 
 hs = open(hdr_p).read()
@@ -151,9 +158,10 @@ static AkPostFxCfg akReadPostFx() {
     cs = cs[:m.start()] + fill + cs[m.end():]
     open(cpp_p, "w").write(cs)
 
-fs = open(frag_p).read()
-if "ak_upscaler" not in fs:
-    fs = fs.replace(
+# Add push constants to dxvk_present_common.glsl (where src_offset lives)
+cms = open(comm_p).read()
+if "ak_upscaler" not in cms:
+    cms = cms.replace(
         "  ivec2 src_offset;",
         "  ivec2 src_offset;" + NL +
         "  uint  ak_upscaler;" + NL +
@@ -169,8 +177,26 @@ if "ak_upscaler" not in fs:
         "  float ak_fake_hdr;" + NL +
         "  float ak_up_sharp;"
     )
+    open(comm_p, "w").write(cms)
 
+# Patch dxvk_present_frag_blit.frag using texelFetch(s_image, ...) directly!
+fs = open(frag_p).read()
+if "akSampleSGSR1" not in fs:
     real_shaders = """
+vec3 akFetch(ivec2 p, ivec2 maxP) {
+  return texelFetch(s_image, clamp(p, ivec2(0), maxP), 0).rgb;
+}
+vec3 akBilin(vec2 pos, ivec2 maxP) {
+  vec2 p = pos - vec2(0.5);
+  ivec2 ip = ivec2(floor(p));
+  vec2 f = p - vec2(ip);
+  vec3 c00 = akFetch(ip + ivec2(0, 0), maxP);
+  vec3 c10 = akFetch(ip + ivec2(1, 0), maxP);
+  vec3 c01 = akFetch(ip + ivec2(0, 1), maxP);
+  vec3 c11 = akFetch(ip + ivec2(1, 1), maxP);
+  return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
+}
+
 // 1. REAL QUALCOMM SGSR 1.0 (SnapdragonGameStudios/snapdragon-gsr, BSD-3-Clause)
 float sgsrFastLanczos2(float x) {
   float wA = x - 4.0;
@@ -183,21 +209,32 @@ vec2 sgsrWeightY(float dx, float dy, float c, float std) {
   float w = sgsrFastLanczos2(x);
   return vec2(w, w * c);
 }
-vec3 akSampleSGSR1(vec2 uv, vec2 texSize, float edgeSharpness) {
-  vec2 invSize = 1.0 / texSize;
-  vec3 color = textureLod(s_image, uv, 0.0).rgb;
-  vec2 imgCoord = (uv * texSize) + vec2(-0.5, 0.5);
-  vec2 imgCoordPixel = floor(imgCoord);
-  vec2 coord = imgCoordPixel * invSize;
-  vec2 pl = imgCoord - imgCoordPixel;
-  vec4 left = textureGather(s_image, coord, 1);
+vec3 akSampleSGSR1(vec2 pos, ivec2 maxP, float edgeSharpness) {
+  vec3 color = akBilin(pos, maxP);
+  vec2 imgCoord = pos + vec2(-0.5, 0.5);
+  ivec2 ip = ivec2(floor(imgCoord));
+  vec2 pl = imgCoord - vec2(ip);
+  // 4-tap left quad (Green/Luma channel, OperationMode=1)
+  vec4 left = vec4(
+    akFetch(ip + ivec2(-1,  0), maxP).g,
+    akFetch(ip + ivec2( 0,  0), maxP).g,
+    akFetch(ip + ivec2( 0, -1), maxP).g,
+    akFetch(ip + ivec2(-1, -1), maxP).g
+  );
   float edgeVote = abs(left.z - left.y) + abs(color.g - left.y) + abs(color.g - left.z);
   if (edgeVote > (8.0 / 255.0)) {
-    coord.x += invSize.x;
-    vec4 right = textureGather(s_image, coord + vec2(invSize.x, 0.0), 1);
-    vec4 upDown;
-    upDown.xy = textureGather(s_image, coord + vec2(0.0, -invSize.y), 1).wz;
-    upDown.zw = textureGather(s_image, coord + vec2(0.0,  invSize.y), 1).yx;
+    vec4 right = vec4(
+      akFetch(ip + ivec2(1,  0), maxP).g,
+      akFetch(ip + ivec2(2,  0), maxP).g,
+      akFetch(ip + ivec2(2, -1), maxP).g,
+      akFetch(ip + ivec2(1, -1), maxP).g
+    );
+    vec4 upDown = vec4(
+      akFetch(ip + ivec2(0, -2), maxP).g,
+      akFetch(ip + ivec2(1, -2), maxP).g,
+      akFetch(ip + ivec2(1,  1), maxP).g,
+      akFetch(ip + ivec2(0,  1), maxP).g
+    );
     float mean = (left.y + left.z + right.x + right.w) * 0.25;
     left -= vec4(mean); right -= vec4(mean); upDown -= vec4(mean);
     float cW = color.g - mean;
@@ -261,24 +298,22 @@ void fsrEasuSet(inout vec2 dir, inout float len, vec2 pp, bool biS, bool biT, bo
   dir.y += dirY * w;
   lenY = clamp(abs(dirY) * lenY, 0.0, 1.0); lenY *= lenY; len += lenY * w;
 }
-vec3 akSampleFSR1_EASU(vec2 uv, vec2 texSize) {
-  vec2 inv = 1.0 / texSize;
-  vec2 pp = uv * texSize - vec2(0.5);
-  vec2 fp = floor(pp);
-  pp -= fp;
-  vec2 p0 = (fp + vec2(0.5)) * inv;
-  vec3 b = textureLod(s_image, p0 + vec2( 0.0, -inv.y), 0.0).rgb;
-  vec3 c = textureLod(s_image, p0 + vec2( inv.x,-inv.y), 0.0).rgb;
-  vec3 e = textureLod(s_image, p0 + vec2(-inv.x, 0.0  ), 0.0).rgb;
-  vec3 f = textureLod(s_image, p0,                       0.0).rgb;
-  vec3 g = textureLod(s_image, p0 + vec2( inv.x, 0.0  ), 0.0).rgb;
-  vec3 h = textureLod(s_image, p0 + vec2(2*inv.x,0.0  ), 0.0).rgb;
-  vec3 i = textureLod(s_image, p0 + vec2(-inv.x, inv.y), 0.0).rgb;
-  vec3 j = textureLod(s_image, p0 + vec2( 0.0,   inv.y), 0.0).rgb;
-  vec3 k = textureLod(s_image, p0 + vec2( inv.x, inv.y), 0.0).rgb;
-  vec3 l = textureLod(s_image, p0 + vec2(2*inv.x,inv.y), 0.0).rgb;
-  vec3 n = textureLod(s_image, p0 + vec2( 0.0, 2*inv.y), 0.0).rgb;
-  vec3 o = textureLod(s_image, p0 + vec2( inv.x,2*inv.y),0.0).rgb;
+vec3 akSampleFSR1_EASU(vec2 pos, ivec2 maxP) {
+  vec2 pp = pos - vec2(0.5);
+  ivec2 fp = ivec2(floor(pp));
+  pp -= vec2(fp);
+  vec3 b = akFetch(fp + ivec2( 0,-1), maxP);
+  vec3 c = akFetch(fp + ivec2( 1,-1), maxP);
+  vec3 e = akFetch(fp + ivec2(-1, 0), maxP);
+  vec3 f = akFetch(fp + ivec2( 0, 0), maxP);
+  vec3 g = akFetch(fp + ivec2( 1, 0), maxP);
+  vec3 h = akFetch(fp + ivec2( 2, 0), maxP);
+  vec3 i = akFetch(fp + ivec2(-1, 1), maxP);
+  vec3 j = akFetch(fp + ivec2( 0, 1), maxP);
+  vec3 k = akFetch(fp + ivec2( 1, 1), maxP);
+  vec3 l = akFetch(fp + ivec2( 2, 1), maxP);
+  vec3 n = akFetch(fp + ivec2( 0, 2), maxP);
+  vec3 o = akFetch(fp + ivec2( 1, 2), maxP);
   float bL = b.g + 0.5*(b.r+b.b), cL = c.g + 0.5*(c.r+c.b);
   float eL = e.g + 0.5*(e.r+e.b), fL = f.g + 0.5*(f.r+f.b);
   float gL = g.g + 0.5*(g.r+g.b), hL = h.g + 0.5*(h.r+h.b);
@@ -316,13 +351,13 @@ vec3 akSampleFSR1_EASU(vec2 uv, vec2 texSize) {
 }
 
 // 3. REAL NVIDIA NIS (NVIDIAGameWorks/NVIDIAImageScaling, MIT)
-vec3 akSampleNIS(vec2 uv, vec2 texSize, float sharp) {
-  vec2 inv = 1.0 / texSize;
-  vec3 c = textureLod(s_image, uv, 0.0).rgb;
-  vec3 n = textureLod(s_image, uv + vec2(0.0, -inv.y), 0.0).rgb;
-  vec3 s = textureLod(s_image, uv + vec2(0.0,  inv.y), 0.0).rgb;
-  vec3 e = textureLod(s_image, uv + vec2( inv.x, 0.0), 0.0).rgb;
-  vec3 w = textureLod(s_image, uv + vec2(-inv.x, 0.0), 0.0).rgb;
+vec3 akSampleNIS(vec2 pos, ivec2 maxP, float sharp) {
+  ivec2 ip = ivec2(pos);
+  vec3 c = akBilin(pos, maxP);
+  vec3 n = akFetch(ip + ivec2(0,-1), maxP);
+  vec3 s = akFetch(ip + ivec2(0, 1), maxP);
+  vec3 e = akFetch(ip + ivec2(1, 0), maxP);
+  vec3 w = akFetch(ip + ivec2(-1,0), maxP);
   float lN = dot(n, vec3(0.2126, 0.7152, 0.0722));
   float lS = dot(s, vec3(0.2126, 0.7152, 0.0722));
   float lE = dot(e, vec3(0.2126, 0.7152, 0.0722));
@@ -334,12 +369,13 @@ vec3 akSampleNIS(vec2 uv, vec2 texSize, float sharp) {
   return clamp(c + (c - dirBlur) * usm, mn, mx);
 }
 
-vec3 akApplyRCAS(vec3 col, vec2 uv, vec2 inv, float sharp) {
+vec3 akApplyRCAS(vec3 col, vec2 pos, ivec2 maxP, float sharp) {
   if (sharp <= 0.001) return col;
-  vec3 n = textureLod(s_image, uv + vec2(0.0, -inv.y), 0.0).rgb;
-  vec3 s = textureLod(s_image, uv + vec2(0.0,  inv.y), 0.0).rgb;
-  vec3 e = textureLod(s_image, uv + vec2( inv.x, 0.0), 0.0).rgb;
-  vec3 w = textureLod(s_image, uv + vec2(-inv.x, 0.0), 0.0).rgb;
+  ivec2 ip = ivec2(pos);
+  vec3 n = akFetch(ip + ivec2(0,-1), maxP);
+  vec3 s = akFetch(ip + ivec2(0, 1), maxP);
+  vec3 e = akFetch(ip + ivec2(1, 0), maxP);
+  vec3 w = akFetch(ip + ivec2(-1,0), maxP);
   vec3 mn = min(col, min(min(n, s), min(e, w)));
   vec3 mx = max(col, max(max(n, s), max(e, w)));
   vec3 hitMin = min(mn, 1.0 - mx) / max(mx, vec3(1e-4));
@@ -349,23 +385,22 @@ vec3 akApplyRCAS(vec3 col, vec2 uv, vec2 inv, float sharp) {
 }
 """
     fs = fs.replace("void main() {", real_shaders + NL + "void main() {", 1)
-    m_main = re.search(r'(o_color\s*=\s*[^;]+;)', fs)
-    assert m_main, "o_color assignment not found"
+    anchor = "  o_color = sc_rgb_to_output(o_color);"
+    assert anchor in fs, "sc_rgb_to_output anchor not found"
     post_code = (
-        m_main.group(1) + NL +
+        anchor + NL +
         "  {" + NL +
-        "    vec2 texSize = vec2(textureSize(s_image, 0));" + NL +
-        "    vec2 uv = (gl_FragCoord.xy - vec2(dst_offset)) / max(vec2(dst_extent), vec2(1.0));" + NL +
+        "    ivec2 maxP = src_offset + src_extent - ivec2(1);" + NL +
         "    vec3 col = o_color.rgb;" + NL +
         "    if (ak_upscaler == 1u) {" + NL +
-        "      col = akSampleSGSR1(uv, texSize, 0.5 + ak_up_sharp * 2.5);" + NL +
+        "      col = akSampleSGSR1(coord, maxP, 0.5 + ak_up_sharp * 2.5);" + NL +
         "    } else if (ak_upscaler == 2u) {" + NL +
-        "      col = akSampleFSR1_EASU(uv, texSize);" + NL +
-        "      col = akApplyRCAS(col, uv, 1.0 / texSize, ak_up_sharp);" + NL +
+        "      col = akSampleFSR1_EASU(coord, maxP);" + NL +
+        "      col = akApplyRCAS(col, coord, maxP, ak_up_sharp);" + NL +
         "    } else if (ak_upscaler == 3u) {" + NL +
-        "      col = akSampleNIS(uv, texSize, ak_up_sharp);" + NL +
+        "      col = akSampleNIS(coord, maxP, ak_up_sharp);" + NL +
         "    } else if (ak_sharpness > 0.001) {" + NL +
-        "      col = akApplyRCAS(col, uv, 1.0 / texSize, ak_sharpness);" + NL +
+        "      col = akApplyRCAS(col, coord, maxP, ak_sharpness);" + NL +
         "    }" + NL +
         "    if (ak_shadow_lift > 0.001) col += ak_shadow_lift * 0.18 * (1.0 - col) * (1.0 - col);" + NL +
         "    col = (col - 0.5) * ak_contrast + 0.5 + ak_brightness;" + NL +
@@ -385,6 +420,6 @@ vec3 akApplyRCAS(vec3 col, vec2 uv, vec2 inv, float sharp) {
         "    o_color.rgb = clamp(col, 0.0, 1.0);" + NL +
         "  }"
     )
-    fs = fs[:m_main.start()] + post_code + fs[m_main.end():]
+    fs = fs.replace(anchor, post_code, 1)
     open(frag_p, "w").write(fs)
-    print("OK [C] Patched DXVK blitter with REAL SGSR 1.0 + FSR 1.0 EASU/RCAS + NIS!")
+    print("OK [C] Patched DXVK blitter (texelFetch + dxvk_present_common.glsl)!")
