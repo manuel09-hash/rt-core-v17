@@ -1,5 +1,8 @@
 package com.arkhamrecomp.android;
 
+import android.widget.*;
+import android.view.Gravity;
+import android.graphics.drawable.GradientDrawable;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
@@ -184,11 +187,11 @@ public class ArkhamActivity extends SDLActivity {
     }
 
     @Override
-        @Override
     public void onBackPressed() {
         if (sidebar != null) { if (sidebar.isOpen) sidebar.close(); else sidebar.open(); }
     }
 
+    @Override
     protected void onDestroy() {
         if (overlay != null) overlay.stopHud();
         super.onDestroy();
