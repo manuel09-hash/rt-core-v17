@@ -402,6 +402,30 @@ vec3 akApplyRCAS(vec3 col, vec2 pos, ivec2 maxP, float sharp) {
         "    } else if (ak_sharpness > 0.001) {" + NL +
         "      col = akApplyRCAS(col, coord, maxP, ak_sharpness);" + NL +
         "    }" + NL +
+        "    uint ak_aa = ak_flags & 3u;" + NL +
+        "    if (ak_aa == 1u || ak_aa == 2u) {" + NL +
+        "      vec3 nw = akBilin(coord + vec2(-1.0, -1.0), maxP);" + NL +
+        "      vec3 ne = akBilin(coord + vec2( 1.0, -1.0), maxP);" + NL +
+        "      vec3 sw = akBilin(coord + vec2(-1.0,  1.0), maxP);" + NL +
+        "      vec3 se = akBilin(coord + vec2( 1.0,  1.0), maxP);" + NL +
+        "      vec3 lW = vec3(0.299, 0.587, 0.114);" + NL +
+        "      float lM = dot(col, lW), lNW = dot(nw, lW), lNE = dot(ne, lW), lSW = dot(sw, lW), lSE = dot(se, lW);" + NL +
+        "      float lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE)));" + NL +
+        "      float lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE)));" + NL +
+        "      float lRng = lMax - lMin;" + NL +
+        "      if (lRng > max(0.0312, lMax * 0.0625)) {" + NL +
+        "        vec2 dir = vec2(-((lNW + lNE) - (lSW + lSE)), ((lNW + lSW) - (lNE + lSE)));" + NL +
+        "        float dRed = max((lNW + lNE + lSW + lSE) * 0.03125, 0.0078125);" + NL +
+        "        float rcpD = 1.0 / (min(abs(dir.x), abs(dir.y)) + dRed);" + NL +
+        "        float span = (ak_aa == 2u) ? 3.5 : 2.0;" + NL +
+        "        dir = clamp(dir * rcpD, vec2(-span), vec2(span));" + NL +
+        "        vec3 rA = 0.5 * (akBilin(coord + dir * -0.1667, maxP) + akBilin(coord + dir * 0.1667, maxP));" + NL +
+        "        vec3 rB = rA * 0.5 + 0.25 * (akBilin(coord + dir * -0.5, maxP) + akBilin(coord + dir * 0.5, maxP));" + NL +
+        "        float lB = dot(rB, lW);" + NL +
+        "        vec3 aaCol = (lB < lMin || lB > lMax) ? rA : rB;" + NL +
+        "        col = mix(col, aaCol, (ak_aa == 2u) ? 0.85 : 0.70);" + NL +
+        "      }" + NL +
+        "    }" + NL +
         "    if (ak_shadow_lift > 0.001) col += ak_shadow_lift * 0.18 * (1.0 - col) * (1.0 - col);" + NL +
         "    col = (col - 0.5) * ak_contrast + 0.5 + ak_brightness;" + NL +
         "    col = max(col, vec3(0.0));" + NL +
@@ -416,6 +440,26 @@ vec3 akApplyRCAS(vec3 col, vec2 pos, ivec2 maxP, float sharp) {
         "    if (ak_fake_hdr > 0.005) {" + NL +
         "      vec3 film = (col * (2.51 * col + 0.03)) / (col * (2.43 * col + 0.59) + 0.14);" + NL +
         "      col = mix(col, film * 1.15, ak_fake_hdr);" + NL +
+        "    }" + NL +
+        "    uint ak_tone = (ak_flags >> 2u) & 7u;" + NL +
+        "    if (ak_tone == 1u) {" + NL +
+        "      vec3 x = max(col - 0.004, vec3(0.0));" + NL +
+        "      col = (x * (6.2 * x + 0.5)) / (x * (6.2 * x + 1.7) + 0.06);" + NL +
+        "    } else if (ak_tone == 2u) {" + NL +
+        "      vec3 bSum = vec3(0.0);" + NL +
+        "      vec2 bo[8] = vec2[8](vec2(2.5,0.0),vec2(-2.5,0.0),vec2(0.0,2.5),vec2(0.0,-2.5),vec2(4.0,4.0),vec2(-4.0,4.0),vec2(4.0,-4.0),vec2(-4.0,-4.0));" + NL +
+        "      for (int bi = 0; bi < 8; bi++) {" + NL +
+        "        vec3 bs = akBilin(coord + bo[bi], maxP);" + NL +
+        "        bSum += max(bs - vec3(0.60), vec3(0.0));" + NL +
+        "      }" + NL +
+        "      col += (bSum * 0.125) * 0.55;" + NL +
+        "      col = (col * (2.51 * col + 0.03)) / (col * (2.43 * col + 0.59) + 0.14);" + NL +
+        "    } else if (ak_tone == 3u) {" + NL +
+        "      float gl = dot(col, vec3(0.2126, 0.7152, 0.0722));" + NL +
+        "      vec3 shTint = vec3(0.03, 0.08, 0.14) * (1.0 - smoothstep(0.0, 0.55, gl));" + NL +
+        "      vec3 hiTint = vec3(0.14, 0.09, 0.02) * smoothstep(0.45, 1.0, gl);" + NL +
+        "      col = col * vec3(0.95, 1.01, 1.08) + shTint + hiTint;" + NL +
+        "      col = clamp((col - 0.5) * 1.12 + 0.5, 0.0, 1.0);" + NL +
         "    }" + NL +
         "    o_color.rgb = sc_rgb_to_output(input_to_sc_rgb(vec4(clamp(col, 0.0, 1.0), 1.0))).rgb;" + NL +
         "  }"

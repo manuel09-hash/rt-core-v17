@@ -106,34 +106,30 @@ public class ArkhamActivity extends SDLActivity {
         } catch (Exception ignored) {
         }
         super.onCreate(savedInstanceState);
-        try {
-            int rw = getIntent() != null ? getIntent().getIntExtra("res_w", 0) : 0;
-            int rh = getIntent() != null ? getIntent().getIntExtra("res_h", 0) : 0;
-            if (rw <= 0 || rh <= 0) {
-                android.content.SharedPreferences sp = getSharedPreferences("arkham_prefs", MODE_PRIVATE);
-                rw = sp.getInt("res_w", 0);
-                rh = sp.getInt("res_h", 0);
-            }
-            if (mSurface != null && rw >= 320 && rh >= 240 && rh <= 540) {
-                mSurface.getHolder().setFixedSize(rw * 2, rh * 2);
-            }
-        } catch (Throwable ignored) {}
+
         applyImmersiveFullscreen();
         if (mSurface != null) mSurface.getHolder().setFormat(android.graphics.PixelFormat.OPAQUE);
         if (mSurface != null) {
-            final int akW = getIntent() != null ? getIntent().getIntExtra("res_w", 0) : 0;
-            final int akH = getIntent() != null ? getIntent().getIntExtra("res_h", 0) : 0;
-            if (akW > 0 && akH > 0) {
-                mSurface.post(() -> {
-                    try {
-                        android.util.DisplayMetrics dm = new android.util.DisplayMetrics();
-                        getWindowManager().getDefaultDisplay().getRealMetrics(dm);
-                        int sw = Math.max(dm.widthPixels, dm.heightPixels);
-                        int sh = Math.min(dm.widthPixels, dm.heightPixels);
+            int tmpW = getIntent() != null ? getIntent().getIntExtra("res_w", 0) : 0;
+            int tmpH = getIntent() != null ? getIntent().getIntExtra("res_h", 0) : 0;
+            if (tmpW <= 0 || tmpH <= 0) {
+                android.content.SharedPreferences sp = getSharedPreferences("arkham_prefs", MODE_PRIVATE);
+                tmpW = sp.getInt("res_w", 0);
+                tmpH = sp.getInt("res_h", 0);
+            }
+            final int akW = tmpW;
+            final int akH = tmpH;
+            mSurface.post(() -> {
+                try {
+                    android.util.DisplayMetrics dm = new android.util.DisplayMetrics();
+                    getWindowManager().getDefaultDisplay().getRealMetrics(dm);
+                    int sw = Math.max(dm.widthPixels, dm.heightPixels);
+                    int sh = Math.min(dm.widthPixels, dm.heightPixels);
+                    int fitW = sw, fitH = sh;
+                    if (akW > 0 && akH > 0) {
                         float akTargetAspect = (float) akW / (float) akH;
                         float scrAspect = (float) sw / (float) sh;
                         if (Math.abs(akTargetAspect - scrAspect) > 0.04f) {
-                            int fitW, fitH;
                             if (akTargetAspect < scrAspect) {
                                 fitH = sh;
                                 fitW = Math.round(sh * akTargetAspect);
@@ -141,22 +137,19 @@ public class ArkhamActivity extends SDLActivity {
                                 fitW = sw;
                                 fitH = Math.round(sw / akTargetAspect);
                             }
-                            if (mSurface.getParent() instanceof android.view.View) {
-                                ((android.view.View) mSurface.getParent()).setBackgroundColor(android.graphics.Color.BLACK);
-                            }
-                            android.view.ViewGroup.LayoutParams lp = mSurface.getLayoutParams();
-                            lp.width = fitW;
-                            lp.height = fitH;
-                            if (lp instanceof android.widget.RelativeLayout.LayoutParams) {
-                                ((android.widget.RelativeLayout.LayoutParams) lp).addRule(android.widget.RelativeLayout.CENTER_IN_PARENT, android.widget.RelativeLayout.TRUE);
-                            } else if (lp instanceof android.widget.FrameLayout.LayoutParams) {
-                                ((android.widget.FrameLayout.LayoutParams) lp).gravity = android.view.Gravity.CENTER;
-                            }
-                            mSurface.setLayoutParams(lp);
                         }
-                    } catch (Exception ignored) {}
-                });
-            }
+                    }
+                    if (akW >= 320 && akH >= 240 && akH <= 540) {
+                        mSurface.getHolder().setFixedSize(akW * 2, akH * 2);
+                    } else {
+                        mSurface.getHolder().setFixedSize(fitW, fitH);
+                    }
+                    baseSurfaceW = fitW;
+                    baseSurfaceH = fitH;
+                    currentScreenZoom = getSharedPreferences("arkham_prefs", MODE_PRIVATE).getFloat("screen_zoom", 100f);
+                    applyScreenZoom(currentScreenZoom);
+                } catch (Exception ignored) {}
+            });
         }
         overlay = new OverlayView(this);
         addContentView(overlay, new ViewGroup.LayoutParams(
@@ -172,6 +165,36 @@ public class ArkhamActivity extends SDLActivity {
                 () -> { if (sidebar != null) { if (sidebar.isOpen) sidebar.close(); else sidebar.open(); } });
         }
 
+    }
+
+    int baseSurfaceW = 0, baseSurfaceH = 0;
+    float currentScreenZoom = 100f;
+    void applyScreenZoom(float pct) {
+        currentScreenZoom = Math.max(10f, Math.min(100f, pct));
+        try {
+            getSharedPreferences("arkham_prefs", MODE_PRIVATE).edit().putFloat("screen_zoom", currentScreenZoom).apply();
+        } catch (Throwable ignored) {}
+        if (mSurface == null || baseSurfaceW <= 0 || baseSurfaceH <= 0) return;
+        mSurface.post(() -> {
+            try {
+                float scale = currentScreenZoom / 100f;
+                int zw = Math.max(64, Math.round(baseSurfaceW * scale));
+                int zh = Math.max(64, Math.round(baseSurfaceH * scale));
+                if (mSurface.getParent() instanceof android.view.View) {
+                    ((android.view.View) mSurface.getParent()).setBackgroundColor(android.graphics.Color.BLACK);
+                }
+                android.view.ViewGroup.LayoutParams lp = mSurface.getLayoutParams();
+                lp.width = zw;
+                lp.height = zh;
+                if (lp instanceof android.widget.RelativeLayout.LayoutParams) {
+                    ((android.widget.RelativeLayout.LayoutParams) lp).addRule(android.widget.RelativeLayout.CENTER_IN_PARENT, android.widget.RelativeLayout.TRUE);
+                } else if (lp instanceof android.widget.FrameLayout.LayoutParams) {
+                    ((android.widget.FrameLayout.LayoutParams) lp).gravity = android.view.Gravity.CENTER;
+                }
+                mSurface.setLayoutParams(lp);
+                mSurface.requestLayout();
+            } catch (Exception ignored) {}
+        });
     }
 
     private void applyImmersiveFullscreen() {
@@ -1030,6 +1053,7 @@ public class ArkhamActivity extends SDLActivity {
             addRow(new String[]{"Off", "Filmic", "Bloom HDR", "Gotham LUT"}, new int[]{0,1,2,3}, toneFx, v -> toneFx = v);
 
             addSection("9 TV COLOR FILTERS");
+            addSlider("Screen Zoom %", 10f, 100f, act.currentScreenZoom, v -> act.applyScreenZoom(v));
             addSlider("Brightness", -0.35f, 0.35f, brightness, v -> brightness = v);
             addSlider("Contrast", 0.50f, 1.80f, contrast, v -> contrast = v);
             addSlider("Saturation", 0.00f, 2.00f, saturation, v -> saturation = v);
