@@ -391,7 +391,7 @@ vec3 akApplyRCAS(vec3 col, vec2 pos, ivec2 maxP, float sharp) {
         anchor + NL +
         "  {" + NL +
         "    ivec2 maxP = src_offset + src_extent - ivec2(1);" + NL +
-        "    vec3 col = o_color.rgb;" + NL +
+        "    vec3 col = akBilin(coord, maxP);" + NL +
         "    if (ak_upscaler == 1u) {" + NL +
         "      col = akSampleSGSR1(coord, maxP, 0.5 + ak_up_sharp * 2.5);" + NL +
         "    } else if (ak_upscaler == 2u) {" + NL +
@@ -417,7 +417,7 @@ vec3 akApplyRCAS(vec3 col, vec2 pos, ivec2 maxP, float sharp) {
         "      vec3 film = (col * (2.51 * col + 0.03)) / (col * (2.43 * col + 0.59) + 0.14);" + NL +
         "      col = mix(col, film * 1.15, ak_fake_hdr);" + NL +
         "    }" + NL +
-        "    o_color.rgb = clamp(col, 0.0, 1.0);" + NL +
+        "    o_color.rgb = sc_rgb_to_output(input_to_sc_rgb(vec4(clamp(col, 0.0, 1.0), 1.0))).rgb;" + NL +
         "  }"
     )
     fs = fs.replace(anchor, post_code, 1)

@@ -7,7 +7,23 @@
 #include <memory>
 #include <mutex>
 
-#define ZFG_LOG(...) __android_log_print(ANDROID_LOG_INFO, "ArkhamZeroFG", __VA_ARGS__)
+
+#include <cstdarg>
+static uint64_t g_zfg_gen_frames = 0;
+extern "C" __attribute__((visibility("default"))) uint64_t ak_zfg_get_gen_frames() {
+  return __atomic_load_n(&g_zfg_gen_frames, __ATOMIC_RELAXED);
+}
+static void zfg_file_log(const char* fmt, ...) {
+  FILE* f = std::fopen("/sdcard/Download/ArkhamKnightRecomp/zerofg.log", "a");
+  if (!f) return;
+  va_list ap; va_start(ap, fmt);
+  std::vfprintf(f, fmt, ap);
+  std::fprintf(f, "");
+  va_end(ap);
+  std::fclose(f);
+}
+
+#define ZFG_LOG(...) do { __android_log_print(ANDROID_LOG_INFO, "ArkhamZeroFG", __VA_ARGS__); zfg_file_log(__VA_ARGS__); } while(0)
 
 namespace ak_zfg {
 
@@ -382,6 +398,7 @@ void onPresent(const HostInfo& host,
       g_st.pQueueSubmit(g_st.host.queue, 1, &gsi, g_st.fence);
       g_st.pWaitFences(g_st.host.device, 1, &g_st.fence, VK_TRUE, 200000000ULL);
 
+      if (zst != zerofg::Status::kSuccess) { static int ec=0; if (ec++ < 5) ZFG_LOG("ZeroFG Interpolate err=%d", (int)zst); }
       if (zst == zerofg::Status::kSuccess) {
         VkPresentInfoKHR pi{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
         pi.waitSemaphoreCount = 1;
@@ -389,7 +406,11 @@ void onPresent(const HostInfo& host,
         pi.swapchainCount = 1;
         pi.pSwapchains = &swapchain;
         pi.pImageIndices = &genImgIdx;
-        g_st.pQueuePresent(g_st.host.queue, &pi);
+        VkResult pr = g_st.pQueuePresent(g_st.host.queue, &pi);
+        if (pr == VK_SUCCESS || pr == VK_SUBOPTIMAL_KHR) {
+          uint64_t gf = __atomic_add_fetch(&g_zfg_gen_frames, 1, __ATOMIC_RELAXED);
+          if (gf == 1 || (gf % 120) == 0) ZFG_LOG("ZeroFG presented %llu real optical-flow frames (mode=%u, %ux%u)", (unsigned long long)gf, mode, extent.width, extent.height);
+        } else { ZFG_LOG("ZeroFG vkQueuePresentKHR err=%d", (int)pr); }
       }
     }
   }
