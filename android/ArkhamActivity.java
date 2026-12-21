@@ -798,7 +798,7 @@ public class ArkhamActivity extends SDLActivity {
         int curTab = 0;
 
         int upscaler = 0, zerofg = 0, aaMode = 0, toneFx = 0, backend = 0, fgEngine = 0;
-        float brightness = 0f, contrast = 1f, saturation = 1f, gamma = 1f, vibrance = 0f, colorTemp = 0f, shadowLift = 0f, sharpness = 0f, fakeHdr = 0f;
+        float brightness = 0f, contrast = 1f, saturation = 1f, gamma = 1f, vibrance = 0f, colorTemp = 0f, shadowLift = 0f, sharpness = 0f, fakeHdr = 0f, upSharpness = 0.50f;
         float touchAlpha = 1.0f;
         String npuStatus = "Tap 'Test Hexagon NPU' to probe device";
 
@@ -1053,6 +1053,8 @@ public class ArkhamActivity extends SDLActivity {
             addSection("UPSCALER (FLAGSHIP PHONES - EXPERIMENTAL)");
             addRow(new String[]{"FSR 3.1 Optical", "FSR 4.1 Lite", "FSR 4.1 Full"}, new int[]{5,6,7}, upscaler, v -> upscaler = v);
 
+            addSlider("Upscaler / FSR Sharpness", 0.00f, 1.00f, upSharpness, v -> upSharpness = v);
+
             addSection("ANTI-ALIASING");
             addRow(new String[]{"Off", "FXAA", "SMAA"}, new int[]{0,1,2}, aaMode, v -> aaMode = v);
 
@@ -1074,7 +1076,7 @@ public class ArkhamActivity extends SDLActivity {
             contentArea.addView(st);
 
             TextView bRes = makeChip("Reset Performance Defaults", false, v -> {
-                upscaler=0; zerofg=0; aaMode=0; backend=0; fgEngine=0;
+                upscaler=0; zerofg=0; aaMode=0; backend=0; fgEngine=0; upSharpness=0.50f;
                 saveFx(); writeCfg(); selectTab(1);
             });
             LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
@@ -1169,6 +1171,7 @@ public class ArkhamActivity extends SDLActivity {
             shadowLift = fxPrefs.getFloat("shadowLift", 0f);
             sharpness = fxPrefs.getFloat("sharpness", 0f);
             fakeHdr = fxPrefs.getFloat("fakeHdr", 0f);
+            upSharpness = fxPrefs.getFloat("upSharpness", 0.50f);
         }
 
         void saveFx() {
@@ -1180,7 +1183,7 @@ public class ArkhamActivity extends SDLActivity {
                 .putFloat("saturation", saturation).putFloat("gamma", gamma)
                 .putFloat("vibrance", vibrance).putFloat("colorTemp", colorTemp)
                 .putFloat("shadowLift", shadowLift).putFloat("sharpness", sharpness)
-                .putFloat("fakeHdr", fakeHdr).apply();
+                .putFloat("fakeHdr", fakeHdr).putFloat("upSharpness", upSharpness).apply();
         }
 
         void writeCfg() {
@@ -1188,10 +1191,10 @@ public class ArkhamActivity extends SDLActivity {
                 java.io.File f = new java.io.File(act.getFilesDir(), "arkham_postfx.cfg");
                 java.io.FileWriter fw = new java.io.FileWriter(f, false);
                 fw.write(String.format(java.util.Locale.US,
-                    "%d %d %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f %d %d %d %d",
+                    "%d %d %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f %d %d %d %d %.4f",
                     upscaler, zerofg, brightness, contrast, saturation, gamma,
                     vibrance, colorTemp, shadowLift, sharpness, fakeHdr,
-                    aaMode, toneFx, backend, fgEngine));
+                    aaMode, toneFx, backend, fgEngine, upSharpness));
                 fw.close();
             } catch (Exception ignored) {}
         }

@@ -398,6 +398,25 @@ static void bridge_adopt_by_iid(const GUID *iid, void **object);
 // The game called `target`, an address that is no guest function. Answers whether it was one of DXMT's.
 static void T_IDXGISwapChain_Present(CPU *c, uint64_t target);
 
+static int ak_zerofg_mult(void) {
+    static int cached = 1, ticks = 0;
+    if ((ticks++ & 15) == 0) {
+        const char *cfg = getenv("ARKHAM_POSTFX_CFG");
+        if (cfg && cfg[0]) {
+            FILE *f = fopen(cfg, "r");
+            if (f) {
+                unsigned up = 0, fg = 0;
+                if (fscanf(f, "%u %u", &up, &fg) == 2) {
+                    cached = (fg == 1) ? 2 : (fg == 2) ? 3 : (fg == 3) ? 4 : 1;
+                }
+                fclose(f);
+            }
+        }
+    }
+    return cached;
+}
+
+
 #include <sched.h>
 #include <unistd.h>
 static void T_ID3D11DeviceContext_ClearState(CPU *c, uint64_t target);
@@ -544,6 +563,16 @@ static int call_known_function(CPU *c, uint64_t target) {
         __atomic_fetch_add(&ak_prof_present_t, _now - _t0, __ATOMIC_RELAXED);
         ak_inval_cache(NULL);
         __atomic_fetch_add(&g_arkham_present_frames, 1, __ATOMIC_RELAXED);
+        int _zfg = ak_zerofg_mult();
+        if (_zfg > 1) {
+            uint64_t _s_rdx = c->rdx, _s_r8 = c->r8;
+            for (int _fi = 1; _fi < _zfg; _fi++) {
+                c->rdx = 0; c->r8 = 0;
+                function->shim(c, target);
+                __atomic_fetch_add(&g_arkham_present_frames, 1, __ATOMIC_RELAXED);
+            }
+            c->rdx = _s_rdx; c->r8 = _s_r8;
+        }
         if (++ak_prof_frames >= 60) {
             if (ak_prof_last_t) {
                 double to_ms = 1000.0 / (double)ak_rd_frq();

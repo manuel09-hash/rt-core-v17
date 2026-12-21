@@ -24,6 +24,7 @@ new_pc = (
     "      float      akShadowLift;" + NL +
     "      float      akSharpness;" + NL +
     "      float      akFakeHdr;" + NL +
+    "      float      akUpSharp;" + NL +
     "    };"
 )
 assert old_pc in hs, "PushConstants anchor not found"
@@ -40,7 +41,7 @@ reader_code = """
 namespace {
 struct AkPostFxCfg {
   uint32_t upscaler = 0, zerofg = 0, aa = 0, tone = 0, backend = 0, fgEngine = 0;
-  float br = 0.f, co = 1.f, sa = 1.f, ga = 1.f, vi = 0.f, ct = 0.f, sl = 0.f, sh = 0.f, hdr = 0.f;
+  float br = 0.f, co = 1.f, sa = 1.f, ga = 1.f, vi = 0.f, ct = 0.f, sl = 0.f, sh = 0.f, hdr = 0.f, upSh = 0.5f;
 };
 static AkPostFxCfg g_ak_fx;
 static uint32_t g_ak_fx_tick = 0;
@@ -50,10 +51,10 @@ static const AkPostFxCfg& ak_get_postfx() {
     if (path && path[0]) {
       if (FILE* f = std::fopen(path, "r")) {
         AkPostFxCfg tmp = g_ak_fx;
-        int n = std::fscanf(f, "%u %u %f %f %f %f %f %f %f %f %f %u %u %u %u",
+        int n = std::fscanf(f, "%u %u %f %f %f %f %f %f %f %f %f %u %u %u %u %f",
             &tmp.upscaler, &tmp.zerofg, &tmp.br, &tmp.co, &tmp.sa, &tmp.ga,
             &tmp.vi, &tmp.ct, &tmp.sl, &tmp.sh, &tmp.hdr,
-            &tmp.aa, &tmp.tone, &tmp.backend, &tmp.fgEngine);
+            &tmp.aa, &tmp.tone, &tmp.backend, &tmp.fgEngine, &tmp.upSh);
         if (n >= 10) g_ak_fx = tmp;
         std::fclose(f);
       }
@@ -94,7 +95,8 @@ fill_new = (
     "    args.akColorTemp = akfx.ct;" + NL +
     "    args.akShadowLift = akfx.sl;" + NL +
     "    args.akSharpness = akfx.sh;" + NL +
-    "    args.akFakeHdr = akfx.hdr;"
+    "    args.akFakeHdr = akfx.hdr;" + NL +
+    "    args.akUpSharp = akfx.upSh;"
 )
 assert fill_anchor in cs
 if "args.akUpscaler" not in cs:
@@ -131,6 +133,7 @@ new_u = (
     "  float ak_shadow_lift;" + NL +
     "  float ak_sharpness;" + NL +
     "  float ak_fake_hdr;" + NL +
+    "  float ak_up_sharp;" + NL +
     "};"
 )
 assert old_u in gs
@@ -157,7 +160,7 @@ float ak_lanczos(float d2) {
 
 // Normal Phones (1=SGSR1, 2=FSR1, 3=NIS, 4=DLS) & Flagship Phones (5=FSR3.1, 6=FSR4.1 Lite, 7=FSR4.1 Full) + FXAA/SMAA
 vec4 ak_sample_enhanced(vec2 coord, vec4 baseColor) {
-  float sharp = ak_sharpness;
+  float sharp = (ak_upscaler != 0u) ? ak_up_sharp : ak_sharpness;
   if (sharp <= 0.002 && ak_upscaler == 0u && ak_aa_mode == 0u) return baseColor;
 
   vec2 fc = coord - 0.5;
@@ -202,7 +205,6 @@ vec4 ak_sample_enhanced(vec2 coord, vec4 baseColor) {
     vec3 sgsr = mix(mix(m, r, fE.x), mix(b, br, fE.x), fE.y);
     vec3 detail = sgsr - 0.25 * (t + b + l + r);
     c = clamp(sgsr + detail * (0.65 + sharp * 0.60), min(min(m,r),min(b,br)) - 0.04, max(max(m,r),max(b,br)) + 0.04);
-    sharp = max(sharp, 0.45);
   } else if (ak_upscaler == 2u || ak_upscaler == 5u) {
     // FSR 1.0 (2) & FSR 3.1 Optical-Enhanced (5): 9-tap Directional Anisotropic Lanczos
     vec3 nb[9] = vec3[9](tl, t, tr, l, m, r, bl, b, br);
@@ -225,7 +227,6 @@ vec4 ak_sample_enhanced(vec2 coord, vec4 baseColor) {
       vec3 mean = (tl+t+tr+l+m+r+bl+b+br) / 9.0;
       c = clamp(c + (c - mean) * 0.35, min(min(t,b),min(l,r)), max(max(t,b),max(l,r)));
     }
-    sharp = max(sharp, ak_upscaler == 5u ? 0.78 : 0.65);
   } else if (ak_upscaler == 3u) {
     // NVIDIA NIS (4-Way Directional Edge Interpolation + Adaptive Sharpen)
     float dH = abs(ak_luma(l) - ak_luma(r));
@@ -239,7 +240,6 @@ vec4 ak_sample_enhanced(vec2 coord, vec4 baseColor) {
     else nis = mix(c, 0.5*(tr+bl), 0.20);
     vec3 hiPass = c - 0.25*(t+b+l+r);
     c = clamp(nis + hiPass * (0.85 + sharp * 0.8), 0.0, 1.0);
-    sharp = max(sharp, 0.50);
   } else if (ak_upscaler == 4u) {
     // DLS (vkBasalt Denoised Luma Sharpening)
     float lm = ak_luma(c);
@@ -273,13 +273,11 @@ vec4 ak_sample_enhanced(vec2 coord, vec4 baseColor) {
       vec3 wide = 0.25 * (t2 + b2 + l2 + r2);
       vec3 micro = recon - mix(0.25*(t+b+l+r), wide, 0.45);
       c = clamp(recon + micro * (0.85 + sharp * 0.65), 0.0, 1.0);
-      sharp = max(sharp, 0.85);
-    } else {
+      } else {
       // FSR 4.1 Lite: clean perceptual micro-contrast + edge snap
       vec3 micro = recon - 0.25 * (t + b + l + r);
       c = clamp(recon + micro * (0.70 + sharp * 0.55), 0.0, 1.0);
-      sharp = max(sharp, 0.72);
-    }
+      }
   }
 
   // Final RCAS / CAS pass in sRGB space
@@ -287,7 +285,7 @@ vec4 ak_sample_enhanced(vec2 coord, vec4 baseColor) {
     vec3 mn = min(c, min(min(t, b), min(l, r)));
     vec3 mx = max(c, max(max(t, b), max(l, r)));
     vec3 amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, vec3(0.05)), 0.0, 1.0));
-    float peak = (ak_upscaler >= 5u) ? -0.26 : ((ak_upscaler == 2u) ? -0.24 : -0.21);
+    float peak = (ak_upscaler >= 5u) ? -0.32 : ((ak_upscaler == 2u) ? -0.30 : -0.26);
     vec3 w = amp * (peak * sharp);
     c = (c + (t + b + l + r) * w) / (1.0 + 4.0 * w);
   }
