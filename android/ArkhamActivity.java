@@ -1083,11 +1083,9 @@ public class ArkhamActivity extends SDLActivity {
             addTitle("WAYNETECH PERFORMANCE", "Normal & Flagship Upscalers, AA, ZeroFG & NPU");
 
             addSection("UPSCALER (NORMAL PHONES)");
-            addRow(new String[]{"Off", "SGSR 1.0", "FSR 1.0"}, new int[]{0,1,2}, upscaler, v -> upscaler = v);
-            addRow(new String[]{"NVIDIA NIS", "DLS (Denoised)"}, new int[]{3,4}, upscaler, v -> upscaler = v);
+            addRow(new String[]{"Off", "SGSR 1.0", "FSR 1.0", "NIS"}, new int[]{0,1,2,3}, upscaler, v -> upscaler = v);
 
             addSection("UPSCALER (FLAGSHIP PHONES - EXPERIMENTAL)");
-            addRow(new String[]{"FSR 3.1 Optical", "FSR 4.1 Lite", "FSR 4.1 Full"}, new int[]{5,6,7}, upscaler, v -> upscaler = v);
 
             addSlider("Upscaler / FSR Sharpness", 0.00f, 1.00f, upSharpness, v -> upSharpness = v);
 

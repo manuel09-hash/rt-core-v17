@@ -378,9 +378,9 @@ vec3 akApplyRCAS(vec3 col, vec2 pos, ivec2 maxP, float sharp) {
   vec3 w = akFetch(ip + ivec2(-1,0), maxP);
   vec3 mn = min(col, min(min(n, s), min(e, w)));
   vec3 mx = max(col, max(max(n, s), max(e, w)));
-  vec3 hitMin = min(mn, 1.0 - mx) / max(mx, vec3(1e-4));
-  vec3 lobe = max(-hitMin, vec3(0.0));
-  float wSharp = clamp(max(lobe.r, max(lobe.g, lobe.b)), 0.0, 0.1875) * (-sharp);
+  vec3 hitMin = clamp(min(mn, 1.0 - mx) / max(mx, vec3(1e-4)), vec3(0.0), vec3(1.0));
+  vec3 lobe = sqrt(hitMin);
+  float wSharp = -clamp(max(lobe.r, max(lobe.g, lobe.b)), 0.0, 0.1875) * clamp(sharp, 0.0, 1.0);
   return clamp((col + (n + s + e + w) * wSharp) / (1.0 + 4.0 * wSharp), 0.0, 1.0);
 }
 """
