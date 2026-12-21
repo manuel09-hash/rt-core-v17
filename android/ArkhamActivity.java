@@ -89,7 +89,7 @@ public class ArkhamActivity extends SDLActivity {
             String gameDir = it != null ? it.getStringExtra("game_dir") : null;
             if (gameDir != null && !gameDir.isEmpty()) Os.setenv("ARKHAM_GAME_DIR", gameDir, true);
             else Os.unsetenv("ARKHAM_GAME_DIR");
-            Os.setenv("DXVK_CONFIG", "dxvk.tilerMode=True;d3d11.relaxedGraphicsBarriers=True;dxvk.enableMemoryDefrag=False;d3d11.maxFrameLatency=1;dxvk.numCompilerThreads=2", true);
+            Os.setenv("DXVK_CONFIG", "dxvk.tilerMode=True;d3d11.relaxedGraphicsBarriers=True;dxvk.enableMemoryDefrag=False;d3d11.maxFrameLatency=3;dxvk.numCompilerThreads=2", true);
             String customEnv = it != null ? it.getStringExtra("custom_env") : null;
             if (customEnv != null && !customEnv.trim().isEmpty()) {
                 for (String rawLine : customEnv.split("\n")) {
