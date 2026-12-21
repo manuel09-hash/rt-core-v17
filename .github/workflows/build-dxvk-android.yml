@@ -26,6 +26,7 @@ jobs:
           cd ..
           git clone --depth 1 --branch release-3.2.8 https://github.com/libsdl-org/SDL.git sdl3
           git clone --depth 1 --recursive https://github.com/bylaws/libadrenotools.git libadrenotools
+          git clone --depth 1 --branch v1.3.0 https://github.com/ZeroFGLabs/ZeroFG.git ZeroFG
 
       - name: Build libadrenotools & libarkham_vk.so
         run: |
@@ -38,11 +39,23 @@ jobs:
           "$TOOLCHAIN/aarch64-linux-android29-clang++" -O2 -fPIC -shared android/arkham_vk.cpp -Ilibadrenotools/include -Lout/lib -ladrenotools -llog -ldl -static-libstdc++ -o out/lib/libarkham_vk.so
           ls -lh out/lib/
 
+      - name: Build REAL ZeroFGLabs/ZeroFG v1.3.0 (libzerofg.a)
+        run: |
+          NDK="$ANDROID_NDK_LATEST_HOME"
+          cmake -S ZeroFG -B zerofg_build -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-29 -DCMAKE_BUILD_TYPE=Release \
+            -DZEROFG_PREBUILT_SHADERS=ON -DZEROFG_DF_DIRECT_RGBA8=ON \
+            -DZEROFG_VULKAN_HEADERS_DIR="$(pwd)/dxvk/include/vulkan/include"
+          ninja -C zerofg_build zerofg
+          ls -lh zerofg_build/libzerofg.a
+
       - name: Patch DXVK for Android ARM64 & Turnip Loader
         run: |
           cd dxvk
           sed -i 's/libSDL3.so.0/libSDL3.so/g' src/wsi/sdl3/wsi_platform_sdl3.cpp
           python3 ../android/patch_dxvk.py
+          python3 ../android/patch_dxvk_postfx.py
           grep -n "arkham_load_vulkan" src/vulkan/vulkan_loader.cpp
 
       - name: Create pkg-config & Meson cross-file for Android ARM64
@@ -74,8 +87,8 @@ jobs:
 
           [built-in options]
           c_args = ['-I$SDL3_INC', '-D__ANDROID__']
-          cpp_args = ['-I$SDL3_INC', '-D__ANDROID__', '-Wno-unused-command-line-argument']
-          cpp_link_args = ['-static-libstdc++', '-llog', '-landroid']
+          cpp_args = ['-I$SDL3_INC', '-I$(pwd)/ZeroFG/include', '-D__ANDROID__', '-Wno-unused-command-line-argument']
+          cpp_link_args = ['$(pwd)/zerofg_build/libzerofg.a', '-static-libstdc++', '-llog', '-landroid']
 
           [host_machine]
           system = 'android'
