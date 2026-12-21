@@ -286,7 +286,7 @@ public class ArkhamActivity extends SDLActivity {
             pText.setFakeBoldText(true);
 
             pHudBg.setColor(Color.argb(135, 10, 12, 18));
-            pHudTxt.setColor(Color.argb(240, 140, 255, 160));
+            pHudTxt.setColor(Color.argb(245, 56, 189, 248));
             pHudTxt.setFakeBoldText(true);
 
             loadLayout();

@@ -5,7 +5,7 @@ on:
 
 permissions:
   actions: read
-  contents: read
+  contents: write
 
 jobs:
   apk:
@@ -23,9 +23,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          RUN_ID=$(gh run list --workflow=build-batmanak-android.yml --status=success -L 1 --json databaseId -q '.[0].databaseId')
           mkdir -p prebuilt
-          gh run download "$RUN_ID" -n arkham-knight-android-arm64 -D prebuilt
+          gh release download latest-build -p 'libarkham_knight.so' -p 'libSDL3.so' -D prebuilt --clobber
           DXVK_RUN=$(gh run list --workflow=build-dxvk-android.yml --status=success -L 1 --json databaseId -q ".[0].databaseId")
           gh run download "$DXVK_RUN" -n dxvk-android-arm64 -D prebuilt/dxvk
           find prebuilt/dxvk -name "*.so" -exec cp -vt prebuilt/ {} +
@@ -165,8 +164,9 @@ jobs:
           cp app/build/outputs/apk/dbg/debug/app-dbg-debug.apk out_apks/ArkhamKnight-Debug.apk
           ls -lh out_apks/*.apk
 
-      - name: Upload Perf & Debug APKs
-        uses: actions/upload-artifact@v4
-        with:
-          name: ArkhamKnightRecomp-APKs
-          path: android_app/out_apks/*.apk
+      - name: Upload Perf & Debug APKs to Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release view latest-build >/dev/null 2>&1 || gh release create latest-build --title 'Latest Build' --notes 'Rolling automated build'
+          gh release upload latest-build android_app/out_apks/*.apk --clobber

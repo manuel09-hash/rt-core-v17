@@ -5,7 +5,7 @@ on:
 
 permissions:
   actions: read
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -188,11 +188,10 @@ jobs:
           "$CC" -shared -flto=thin -fuse-ld=lld -Wl,--thinlto-jobs=2 -Wl,--thinlto-cache-dir=thinlto_cache -Wl,--no-undefined -Wl,--error-limit=0 build_rt/*.o build_ak/*.o build_physx/*.o -L/tmp/SDL/build-android -lSDL3 -llog -landroid -lm -ldl -lz -o libarkham_knight.so
           ls -lh libarkham_knight.so
 
-      - name: Upload ARM64 Shared Libraries
+      - name: Upload ARM64 Shared Libraries to Release
         if: success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: arkham-knight-android-arm64
-          path: |
-            libarkham_knight.so
-            /tmp/SDL/build-android/libSDL3.so
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release view latest-build >/dev/null 2>&1 || gh release create latest-build --title 'Latest Build' --notes 'Rolling automated build'
+          gh release upload latest-build libarkham_knight.so /tmp/SDL/build-android/libSDL3.so --clobber
