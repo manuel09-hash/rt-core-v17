@@ -61,7 +61,7 @@ if "ak_zerofg_bridge.h" not in ps:
         "      zhost.device = m_vkd->device();" + NL +
         "      zhost.queue = m_device->queues().graphics.queueHandle;" + NL +
         "      zhost.queueFamily = m_device->queues().graphics.queueFamily;" + NL +
-        "      zhost.getInstanceProcAddr = (PFN_vkGetInstanceProcAddr)m_vki->loader()->sym("vkGetInstanceProcAddr");" + NL +
+        "      zhost.getInstanceProcAddr = (PFN_vkGetInstanceProcAddr)m_vki->loader()->sym(\"vkGetInstanceProcAddr\");" + NL +
         "      std::vector<VkImage> zImgs;" + NL +
         "      zImgs.reserve(m_images.size());" + NL +
         "      for (const auto& im : m_images) zImgs.push_back(im->handle());" + NL +
