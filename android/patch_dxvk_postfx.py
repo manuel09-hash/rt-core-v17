@@ -45,7 +45,7 @@ if "ak_zerofg_bridge.cpp" not in mb:
 pres_p = "src/dxvk/dxvk_presenter.cpp"
 ps = open(pres_p).read()
 if "ak_zerofg_bridge.h" not in ps:
-    ps = '#include "ak_zerofg_bridge.h"' + NL + ps
+    ps = ps.replace('#include "dxvk_presenter.h"', '#include "dxvk_presenter.h"' + NL + '#include "ak_zerofg_bridge.h"', 1)
     # Ensure swapchain images allow TRANSFER_SRC for ZeroFG frame capture
     ps = ps.replace(
         "| VK_IMAGE_USAGE_TRANSFER_DST_BIT;",
@@ -61,7 +61,7 @@ if "ak_zerofg_bridge.h" not in ps:
         "      zhost.device = m_vkd->device();" + NL +
         "      zhost.queue = m_device->queues().graphics.queueHandle;" + NL +
         "      zhost.queueFamily = m_device->queues().graphics.queueFamily;" + NL +
-        "      zhost.getInstanceProcAddr = m_vki->vkGetInstanceProcAddr;" + NL +
+        "      zhost.getInstanceProcAddr = (PFN_vkGetInstanceProcAddr)m_vki->loader()->sym("vkGetInstanceProcAddr");" + NL +
         "      std::vector<VkImage> zImgs;" + NL +
         "      zImgs.reserve(m_images.size());" + NL +
         "      for (const auto& im : m_images) zImgs.push_back(im->handle());" + NL +
