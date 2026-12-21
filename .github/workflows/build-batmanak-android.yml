@@ -162,9 +162,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          DXVK_RUN=$(gh run list --workflow=build-dxvk-android.yml --status=success -L 1 --json databaseId -q '.[0].databaseId')
           mkdir -p /tmp/dxvk
-          gh run download "$DXVK_RUN" -n dxvk-android-arm64 -D /tmp/dxvk
+          mkdir -p /tmp/dxvk && gh release download latest-build -p 'dxvk-android-arm64.tar.gz' -D /tmp --clobber && tar -xzf /tmp/dxvk-android-arm64.tar.gz -C /tmp/dxvk
           python3 win64/tools/gen_d3d11.py /tmp/dxvk/include/native/directx /tmp/dxvk/include/d3d11_thunks.h
           ls -lh /tmp/dxvk/include/d3d11_thunks.h
           python3 -c 'p="/tmp/dxvk/include/d3d11_thunks.h"; s=open(p).read(); old="static void T_ID3D11Device_CreateTexture2D("; assert old in s; s=s.replace(old, "static void T_ID3D11Device_CreateTexture2D(CPU *c, uint64_t target);static void T_ID3D11Device_CreateTexture2D_raw(", 1); open(p,"w").write(s)'
