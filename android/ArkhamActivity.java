@@ -107,8 +107,8 @@ public class ArkhamActivity extends SDLActivity {
         }
         super.onCreate(savedInstanceState);
         try {
-            int rw = Integer.parseInt(getIntent().getStringExtra("res_w") != null ? getIntent().getStringExtra("res_w") : "0");
-            int rh = Integer.parseInt(getIntent().getStringExtra("res_h") != null ? getIntent().getStringExtra("res_h") : "0");
+            int rw = getIntent() != null ? getIntent().getIntExtra("res_w", 0) : 0;
+            int rh = getIntent() != null ? getIntent().getIntExtra("res_h", 0) : 0;
             if (rw <= 0 || rh <= 0) {
                 android.content.SharedPreferences sp = getSharedPreferences("arkham_prefs", MODE_PRIVATE);
                 rw = sp.getInt("res_w", 0);
