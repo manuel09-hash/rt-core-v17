@@ -434,6 +434,7 @@ static int fd_of(uint64_t handle, HObj **object_out) {
 }
 
 // CreateFile(name, access, share, sec, disposition, flags, template)
+static int ak_is_ro_ini(const char *p) { if (!p) return 0; const char *base = p; for (const char *q = p; *q; q++) if (*q == '/' || *q == 92) base = q + 1; const char *t = "bmsystemsettings.ini"; for (int i = 0; ; i++) {  unsigned char a = (unsigned char)base[i], b = (unsigned char)t[i];  if (a >= 'A' && a <= 'Z') a += 32;  if (a != b) return 0;  if (!b) return 1; }}
 static void create_file(CPU *c, int wide) {
     char *win = arg_str(A0, wide);
     uint32_t access = (uint32_t)A1;
@@ -457,6 +458,7 @@ static void create_file(CPU *c, int wide) {
         open_flags |= O_APPEND;
     struct stat st;
     int existed = !stat(host, &st);
+    if (existed && (writes || disposition == 2 || disposition == 5) && ak_is_ro_ini(host)) { set_last_error(ERR_ACCESS_DENIED); goto fail; }
     if (existed && S_ISDIR(st.st_mode)) {
         if (!(flags & FLAG_BACKUP_SEMANTICS) || disposition == 1 || disposition == 2) {
             set_last_error(ERR_ACCESS_DENIED);
