@@ -547,8 +547,6 @@ static int call_known_function(CPU *c, uint64_t target) {
         __atomic_fetch_add(&ak_prof_present_t, _now - _t0, __ATOMIC_RELAXED);
         ak_inval_cache(NULL);
         __atomic_fetch_add(&g_arkham_present_frames, 1, __ATOMIC_RELAXED);
-            c->rdx = _s_rdx; c->r8 = _s_r8;
-        }
         if (++ak_prof_frames >= 60) {
             if (ak_prof_last_t) {
                 double to_ms = 1000.0 / (double)ak_rd_frq();
