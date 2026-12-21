@@ -198,10 +198,18 @@ static inline __attribute__((always_inline)) uint64_t rd64(uint64_t a) {
         memcpy((void *)(uintptr_t)a, &v, sizeof v);                                                                    \
     }
 // clang-format off
+#ifdef RT_RELAX_FP
+/* AK_NEON_RELAX_FP: branchless 1-cycle LDR/STR for FP/SSE loads & stores */
+static inline __attribute__((always_inline)) uint32_t rdo_32(uint64_t a) { uint32_t v; memcpy(&v, (void *)(uintptr_t)a, 4); return v; }
+static inline __attribute__((always_inline)) uint64_t rdo_64(uint64_t a) { uint64_t v; memcpy(&v, (void *)(uintptr_t)a, 8); return v; }
+static inline __attribute__((always_inline)) void wro_32(uint64_t a, uint32_t v) { memcpy((void *)(uintptr_t)a, &v, 4); }
+static inline __attribute__((always_inline)) void wro_64(uint64_t a, uint64_t v) { memcpy((void *)(uintptr_t)a, &v, 8); }
+#else
 RT_FLD(uint32_t, 32)
 RT_FLD(uint64_t, 64)
 RT_FST(uint32_t, 32)
 RT_FST(uint64_t, 64)
+#endif
 // clang-format on
 static inline __attribute__((always_inline)) float rdf(uint64_t a) {
     uint32_t u = rdo_32(a);
@@ -219,6 +227,10 @@ static inline __attribute__((always_inline)) double rdd(uint64_t a) {
 // which avoids a full barrier (dmb) per SSE access; unaligned ones keep the fence
 static inline __attribute__((always_inline)) XMM rdx(uint64_t a) {
     XMM v;
+#ifdef RT_RELAX_FP
+    memcpy(&v, (void *)(uintptr_t)a, 16);
+    return v;
+#endif
     if (__builtin_expect(!(a & 7), 1)) {
         v.q[0] = __atomic_load_n((uint64_t *)(uintptr_t)a, RT_FP_LD_ORDER);
         v.q[1] = __atomic_load_n((uint64_t *)(uintptr_t)(a + 8), RT_FP_LD_ORDER);
@@ -251,6 +263,10 @@ static inline __attribute__((always_inline)) void wrd(uint64_t a, double v) {
     wro_64(a, u);
 }
 static inline __attribute__((always_inline)) void wrx(uint64_t a, XMM v) {
+#ifdef RT_RELAX_FP
+    memcpy((void *)(uintptr_t)a, &v, 16);
+    return;
+#endif
     if (__builtin_expect(!(a & 7), 1)) {
         __atomic_store_n((uint64_t *)(uintptr_t)a, v.q[0], RT_FP_ST_ORDER);
         __atomic_store_n((uint64_t *)(uintptr_t)(a + 8), v.q[1], RT_FP_ST_ORDER);

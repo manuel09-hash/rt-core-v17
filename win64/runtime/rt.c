@@ -854,6 +854,20 @@ static void *ak_xray_thread(void *arg) {
     }
     return NULL;
 }
+#ifdef __LLVM_INSTR_PROFILE_GENERATE
+extern void __llvm_profile_set_filename(const char *);
+extern int __llvm_profile_write_file(void);
+static volatile int ak_pgo_started = 0;
+static void *ak_pgo_flush_thread(void *arg) {
+    (void)arg;
+    __llvm_profile_set_filename("/sdcard/Download/ArkhamKnightRecomp/ak.profraw");
+    for (;;) {
+        sleep(20);
+        __llvm_profile_write_file();
+    }
+    return NULL;
+}
+#endif
 static volatile int ak_xray_started = 0;
 CPU *cpu_new(uint64_t stack_size) {
     CPU *c = calloc(1, sizeof(CPU));
@@ -875,6 +889,12 @@ CPU *cpu_new(uint64_t stack_size) {
     c->fcw = 0x27F;   // Windows x64 default: double precision, round to nearest, exceptions masked
     c->mxcsr = 0x1F80;   // exceptions masked, round to nearest
     teb_init(c);
+    #ifdef __LLVM_INSTR_PROFILE_GENERATE
+    if (__atomic_exchange_n(&ak_pgo_started, 1, __ATOMIC_ACQ_REL) == 0) {
+        pthread_t pth;
+        if (pthread_create(&pth, NULL, ak_pgo_flush_thread, NULL) == 0) pthread_detach(pth);
+    }
+#endif
     if (getenv("ARKHAM_XRAY") && __atomic_exchange_n(&ak_xray_started, 1, __ATOMIC_ACQ_REL) == 0) {
         pthread_t th;
         if (pthread_create(&th, NULL, ak_xray_thread, NULL) == 0) pthread_detach(th);
