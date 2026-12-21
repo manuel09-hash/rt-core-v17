@@ -34,6 +34,7 @@ public class ArkhamActivity extends SDLActivity {
     public static native long nativeGetPresentFrames();
 
     private OverlayView overlay;
+    private BatSidebar sidebar;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -42,6 +43,7 @@ public class ArkhamActivity extends SDLActivity {
             Os.setenv("ARKHAM_VK_HOOK_DIR", hookDir, true);
             Os.setenv("FD_DEV_FEATURES", "enable_tp_ubwc_flag_hint=1", true);
             Os.unsetenv("DXVK_HUD"); // Replaced by our native Perf HUD
+            Os.setenv("ARKHAM_POSTFX_CFG", new java.io.File(getFilesDir(), "arkham_postfx.cfg").getAbsolutePath(), true);
             String cacheDir = getCacheDir().getAbsolutePath();
             Os.setenv("DXVK_STATE_CACHE", "1", true);
             Os.setenv("DXVK_STATE_CACHE_PATH", cacheDir, true);
@@ -143,6 +145,10 @@ public class ArkhamActivity extends SDLActivity {
         }
         overlay = new OverlayView(this);
         addContentView(overlay, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        sidebar = new BatSidebar(this, overlay);
+        addContentView(sidebar, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
     }
@@ -407,7 +413,12 @@ public class ArkhamActivity extends SDLActivity {
             float fps = ((frames - lastFrames) * 1000f) / dt;
             lastFrames = frames;
             lastHudMs = now;
-            hudLine1 = String.format(Locale.US, "FPS: %.1f", fps);
+            float tempC = 0f;
+            try {
+                Intent bi = act.registerReceiver(null, new android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+                if (bi != null) tempC = bi.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, 0) / 10f;
+            } catch (Exception ignored) {}
+            hudLine1 = tempC > 0f ? String.format(Locale.US, "FPS: %.1f | %.1f\u00B0C", fps, tempC) : String.format(Locale.US, "FPS: %.1f", fps);
 
             // 2. CPU Frequency (peak active / max total MHz across cores)
             long curMax = 0, totMax = 0;
@@ -471,10 +482,12 @@ public class ArkhamActivity extends SDLActivity {
             // 1. Performance HUD (top-left)
             if (showHud) {
                 float pad = 14f, lh = pHudTxt.getTextSize() * 1.25f;
-                float boxW = Math.max(pHudTxt.measureText(hudLine2), pHudTxt.measureText(hudLine3)) + pad * 2.5f;
-                boxW = Math.max(boxW, pHudTxt.measureText(hudLine4) + pad * 2.5f);
+                float boxW = Math.max(pHudTxt.measureText(hudLine1), pHudTxt.measureText(hudLine2)) + pad * 2.5f;
+                boxW = Math.max(boxW, Math.max(pHudTxt.measureText(hudLine3), pHudTxt.measureText(hudLine4)) + pad * 2.5f);
                 RectF box = new RectF(16f, 16f, 16f + boxW, 16f + pad + lh * 4f);
                 c.drawRoundRect(box, 14f, 14f, pHudBg);
+                Paint pB = new Paint(Paint.ANTI_ALIAS_FLAG); pB.setStyle(Paint.Style.STROKE); pB.setStrokeWidth(2f); pB.setColor(Color.argb(150, 56, 189, 248));
+                c.drawRoundRect(box, 14f, 14f, pB);
                 float y = 16f + pad * 0.5f + pHudTxt.getTextSize();
                 c.drawText(hudLine1, 16f + pad, y, pHudTxt);
                 c.drawText(hudLine2, 16f + pad, y + lh, pHudTxt);
@@ -527,29 +540,7 @@ public class ArkhamActivity extends SDLActivity {
         }
 
         void openQuickMenu() {
-            String[] items = {
-                "Edit Controls (Add Keys / Move / Resize)",
-                "Performance HUD: " + (showHud ? "ON" : "OFF"),
-                "Touch Controls: " + (showControls ? "ON" : "OFF")
-            };
-            new AlertDialog.Builder(act)
-                .setTitle("Arkham Overlay")
-                .setItems(items, (d, which) -> {
-                    if (which == 0) {
-                        editMode = true;
-                        showControls = true;
-                        selected = null;
-                        invalidate();
-                    } else if (which == 1) {
-                        showHud = !showHud;
-                        invalidate();
-                    } else if (which == 2) {
-                        showControls = !showControls;
-                        invalidate();
-                    }
-                })
-                .setNegativeButton("Close", null)
-                .show();
+            if (act.sidebar != null) act.sidebar.open();
         }
 
         void openAddKeyDialog() {
@@ -712,4 +703,359 @@ public class ArkhamActivity extends SDLActivity {
             pushPadState();
         }
     }
+
+    // === PHASE 3A: ICE-CYAN BATCOMPUTER SWIPE-IN SIDEBAR ===
+    static class BatSidebar extends android.widget.FrameLayout {
+        static final String FX_PREFS = "arkham_postfx_prefs";
+        final ArkhamActivity act;
+        final OverlayView ov;
+        final View scrim;
+        final android.widget.LinearLayout panel;
+        final int panelW;
+        boolean isOpen = false;
+        float edgeStartX = -1f;
+
+        int upscaler = 0; // 0=Off, 1=SGSR 1.0, 2=FSR 1.0
+        int zerofg = 0;   // 0=Off, 1=2x, 2=3x, 3=4x
+        float brightness = 0f, contrast = 1f, saturation = 1f, gamma = 1f;
+        float vibrance = 0f, colorTemp = 0f, shadowLift = 0f, sharpness = 0f, fakeHdr = 0f;
+
+        android.widget.Button bHud, bCtrl;
+        android.widget.Button[] upBtns = new android.widget.Button[3];
+        android.widget.Button[] fgBtns = new android.widget.Button[4];
+        android.widget.SeekBar[] bars = new android.widget.SeekBar[9];
+        android.widget.TextView[] vals = new android.widget.TextView[9];
+        boolean updatingUI = false;
+
+        int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
+
+        android.graphics.drawable.GradientDrawable pill(int bg, int stroke, int rad) {
+            android.graphics.drawable.GradientDrawable d = new android.graphics.drawable.GradientDrawable();
+            d.setColor(bg);
+            d.setCornerRadius(dp(rad));
+            if (stroke != 0) d.setStroke(dp(1), stroke);
+            return d;
+        }
+
+        BatSidebar(ArkhamActivity a, OverlayView o) {
+            super(a);
+            this.act = a;
+            this.ov = o;
+            this.panelW = dp(310);
+            loadPrefs();
+            writeCfg();
+
+            View edge = new View(a);
+            edge.setOnTouchListener((v, e) -> {
+                if (isOpen) return false;
+                if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                    edgeStartX = e.getRawX();
+                    return true;
+                } else if (e.getActionMasked() == MotionEvent.ACTION_MOVE && edgeStartX >= 0f) {
+                    if (e.getRawX() - edgeStartX > dp(42)) {
+                        edgeStartX = -1f;
+                        open();
+                        return true;
+                    }
+                } else if (e.getActionMasked() == MotionEvent.ACTION_UP || e.getActionMasked() == MotionEvent.ACTION_CANCEL) {
+                    edgeStartX = -1f;
+                }
+                return false;
+            });
+            addView(edge, new LayoutParams(dp(22), LayoutParams.MATCH_PARENT, android.view.Gravity.START));
+
+            scrim = new View(a);
+            scrim.setBackgroundColor(Color.argb(145, 2, 6, 14));
+            scrim.setVisibility(GONE);
+            scrim.setOnClickListener(v -> close());
+            addView(scrim, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+
+            panel = new android.widget.LinearLayout(a);
+            panel.setOrientation(android.widget.LinearLayout.VERTICAL);
+            panel.setBackground(pill(Color.argb(238, 7, 12, 22), Color.argb(170, 56, 189, 248), 0));
+            panel.setPadding(dp(14), dp(14), dp(14), dp(14));
+            panel.setTranslationX(-panelW);
+            panel.setVisibility(GONE);
+
+            android.widget.LinearLayout hdr = new android.widget.LinearLayout(a);
+            hdr.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            android.widget.TextView title = new android.widget.TextView(a);
+            title.setText("BATCOMPUTER // LIVE FX");
+            title.setTextColor(Color.rgb(56, 189, 248));
+            title.setTextSize(14f);
+            title.setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD);
+            hdr.addView(title, new android.widget.LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
+            android.widget.Button bClose = mkBtn("X", false);
+            bClose.setOnClickListener(v -> close());
+            hdr.addView(bClose, new android.widget.LinearLayout.LayoutParams(dp(38), dp(32)));
+            panel.addView(hdr);
+
+            android.widget.ScrollView sv = new android.widget.ScrollView(a);
+            android.widget.LinearLayout body = new android.widget.LinearLayout(a);
+            body.setOrientation(android.widget.LinearLayout.VERTICAL);
+            body.setPadding(0, dp(8), 0, dp(16));
+            sv.addView(body);
+            panel.addView(sv, new android.widget.LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f));
+
+            addSection(body, "OVERLAY & HUD");
+            android.widget.LinearLayout r1 = mkRow();
+            bHud = mkBtn("HUD: ON", true);
+            bHud.setOnClickListener(v -> { ov.showHud = !ov.showHud; ov.invalidate(); syncToggles(); });
+            bCtrl = mkBtn("Controls: ON", true);
+            bCtrl.setOnClickListener(v -> { ov.showControls = !ov.showControls; ov.invalidate(); syncToggles(); });
+            addFlex(r1, bHud); addFlex(r1, bCtrl);
+            body.addView(r1);
+
+            android.widget.Button bEdit = mkBtn("Edit Touch Layout (Add / Drag / Resize)", false);
+            bEdit.setOnClickListener(v -> { close(); ov.editMode = true; ov.showControls = true; ov.selected = null; ov.invalidate(); });
+            android.widget.LinearLayout.LayoutParams ep = new android.widget.LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(36));
+            ep.topMargin = dp(6);
+            body.addView(bEdit, ep);
+
+            addSection(body, "SPATIAL UPSCALER");
+            android.widget.LinearLayout rUp = mkRow();
+            String[] upNames = {"Off", "SGSR 1.0", "FSR 1.0"};
+            for (int i = 0; i < 3; i++) {
+                final int idx = i;
+                upBtns[i] = mkBtn(upNames[i], upscaler == i);
+                upBtns[i].setOnClickListener(v -> { upscaler = idx; saveAndSync(); });
+                addFlex(rUp, upBtns[i]);
+            }
+            body.addView(rUp);
+
+            addSection(body, "ZEROFG FRAME GENERATION");
+            android.widget.LinearLayout rFg = mkRow();
+            String[] fgNames = {"Off", "2x", "3x", "4x"};
+            for (int i = 0; i < 4; i++) {
+                final int idx = i;
+                fgBtns[i] = mkBtn(fgNames[i], zerofg == i);
+                fgBtns[i].setOnClickListener(v -> { zerofg = idx; saveAndSync(); });
+                addFlex(rFg, fgBtns[i]);
+            }
+            body.addView(rFg);
+
+            addSection(body, "BATMAN COLOR PRESETS");
+            android.widget.LinearLayout rPr1 = mkRow();
+            String[] pNames1 = {"Default", "Gotham Noir", "The Batman '22"};
+            for (int i = 0; i < 3; i++) {
+                final int idx = i;
+                android.widget.Button pb = mkBtn(pNames1[i], false);
+                pb.setOnClickListener(v -> applyPreset(idx));
+                addFlex(rPr1, pb);
+            }
+            body.addView(rPr1);
+
+            android.widget.LinearLayout rPr2 = mkRow();
+            android.widget.LinearLayout.LayoutParams r2p = new android.widget.LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+            r2p.topMargin = dp(4);
+            String[] pNames2 = {"Detective Mode", "OLED Punch"};
+            for (int i = 0; i < 2; i++) {
+                final int idx = i + 3;
+                android.widget.Button pb = mkBtn(pNames2[i], false);
+                pb.setOnClickListener(v -> applyPreset(idx));
+                addFlex(rPr2, pb);
+            }
+            body.addView(rPr2, r2p);
+
+            addSection(body, "TV COLOR FILTERS, CAS & FAKE HDR");
+            String[] sNames = {"Brightness", "Contrast", "Saturation", "Gamma", "Vibrance", "Color Temp", "Shadow Lift", "CAS Sharpness", "Fake HDR"};
+            for (int i = 0; i < 9; i++) addSlider(body, i, sNames[i]);
+
+            addView(panel, new LayoutParams(panelW, LayoutParams.MATCH_PARENT, android.view.Gravity.START));
+            syncToggles();
+            syncSliders();
+        }
+
+        void addSection(android.widget.LinearLayout parent, String text) {
+            android.widget.TextView tv = new android.widget.TextView(act);
+            tv.setText(text);
+            tv.setTextColor(Color.argb(200, 125, 211, 252));
+            tv.setTextSize(11f);
+            tv.setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD);
+            android.widget.LinearLayout.LayoutParams lp = new android.widget.LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+            lp.topMargin = dp(12); lp.bottomMargin = dp(4);
+            parent.addView(tv, lp);
+        }
+
+        android.widget.LinearLayout mkRow() {
+            android.widget.LinearLayout r = new android.widget.LinearLayout(act);
+            r.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+            return r;
+        }
+
+        void addFlex(android.widget.LinearLayout row, View v) {
+            android.widget.LinearLayout.LayoutParams lp = new android.widget.LinearLayout.LayoutParams(0, dp(34), 1f);
+            lp.setMargins(dp(2), 0, dp(2), 0);
+            row.addView(v, lp);
+        }
+
+        android.widget.Button mkBtn(String label, boolean active) {
+            android.widget.Button b = new android.widget.Button(act);
+            b.setText(label);
+            b.setAllCaps(false);
+            b.setTextSize(11f);
+            b.setPadding(dp(4), 0, dp(4), 0);
+            styleBtn(b, active);
+            return b;
+        }
+
+        void styleBtn(android.widget.Button b, boolean active) {
+            if (active) {
+                b.setBackground(pill(Color.argb(180, 14, 116, 144), Color.rgb(56, 189, 248), 8));
+                b.setTextColor(Color.WHITE);
+            } else {
+                b.setBackground(pill(Color.argb(160, 15, 23, 42), Color.argb(100, 56, 189, 248), 8));
+                b.setTextColor(Color.rgb(203, 213, 225));
+            }
+        }
+
+        void addSlider(android.widget.LinearLayout parent, final int idx, String name) {
+            android.widget.LinearLayout r = mkRow();
+            android.widget.TextView tv = new android.widget.TextView(act);
+            tv.setText(name);
+            tv.setTextColor(Color.rgb(226, 232, 240));
+            tv.setTextSize(11f);
+            r.addView(tv, new android.widget.LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
+            vals[idx] = new android.widget.TextView(act);
+            vals[idx].setTextColor(Color.rgb(56, 189, 248));
+            vals[idx].setTextSize(11f);
+            vals[idx].setTypeface(android.graphics.Typeface.MONOSPACE);
+            r.addView(vals[idx]);
+            android.widget.LinearLayout.LayoutParams rp = new android.widget.LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+            rp.topMargin = dp(4);
+            parent.addView(r, rp);
+
+            android.widget.SeekBar sb = new android.widget.SeekBar(act);
+            sb.setMax(100);
+            sb.getProgressDrawable().setTint(Color.rgb(56, 189, 248));
+            sb.getThumb().setTint(Color.rgb(125, 211, 252));
+            sb.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+                public void onProgressChanged(android.widget.SeekBar s, int p, boolean user) {
+                    if (updatingUI) return;
+                    setFromProgress(idx, p);
+                    vals[idx].setText(fmtVal(idx));
+                    saveAndSync();
+                }
+                public void onStartTrackingTouch(android.widget.SeekBar s) {}
+                public void onStopTrackingTouch(android.widget.SeekBar s) {}
+            });
+            bars[idx] = sb;
+            parent.addView(sb, new android.widget.LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(26)));
+        }
+
+        void setFromProgress(int idx, int p) {
+            float t = p / 100f;
+            if (idx == 0) brightness = -0.50f + t * 1.00f;
+            else if (idx == 1) contrast = 0.50f + t * 1.30f;
+            else if (idx == 2) saturation = t * 2.00f;
+            else if (idx == 3) gamma = 0.60f + t * 1.00f;
+            else if (idx == 4) vibrance = -1.00f + t * 2.00f;
+            else if (idx == 5) colorTemp = -0.50f + t * 1.00f;
+            else if (idx == 6) shadowLift = t * 0.50f;
+            else if (idx == 7) sharpness = t * 1.00f;
+            else fakeHdr = t * 1.00f;
+        }
+
+        int toProgress(int idx) {
+            float t = 0.5f;
+            if (idx == 0) t = (brightness + 0.50f) / 1.00f;
+            else if (idx == 1) t = (contrast - 0.50f) / 1.30f;
+            else if (idx == 2) t = saturation / 2.00f;
+            else if (idx == 3) t = (gamma - 0.60f) / 1.00f;
+            else if (idx == 4) t = (vibrance + 1.00f) / 2.00f;
+            else if (idx == 5) t = (colorTemp + 0.50f) / 1.00f;
+            else if (idx == 6) t = shadowLift / 0.50f;
+            else if (idx == 7) t = sharpness / 1.00f;
+            else t = fakeHdr / 1.00f;
+            return Math.max(0, Math.min(100, Math.round(t * 100f)));
+        }
+
+        String fmtVal(int idx) {
+            if (idx == 0) return String.format(java.util.Locale.US, "%+.0f", brightness * 100f);
+            if (idx == 1) return String.format(java.util.Locale.US, "%.2f", contrast);
+            if (idx == 2) return String.format(java.util.Locale.US, "%.2f", saturation);
+            if (idx == 3) return String.format(java.util.Locale.US, "%.2f", gamma);
+            if (idx == 4) return String.format(java.util.Locale.US, "%+.2f", vibrance);
+            if (idx == 5) return String.format(java.util.Locale.US, "%+.0f", colorTemp * 100f);
+            if (idx == 6) return String.format(java.util.Locale.US, "%.2f", shadowLift);
+            if (idx == 7) return String.format(java.util.Locale.US, "%.0f%%", sharpness * 100f);
+            return String.format(java.util.Locale.US, "%.0f%%", fakeHdr * 100f);
+        }
+
+        void applyPreset(int id) {
+            if (id == 0) { brightness=0f; contrast=1f; saturation=1f; gamma=1f; vibrance=0f; colorTemp=0f; shadowLift=0f; sharpness=0f; fakeHdr=0f; } // Default
+            else if (id == 1) { brightness=-0.03f; contrast=1.28f; saturation=0.20f; gamma=0.95f; vibrance=-0.10f; colorTemp=-0.12f; shadowLift=0.02f; sharpness=0.45f; fakeHdr=0.20f; } // Gotham Noir
+            else if (id == 2) { brightness=-0.04f; contrast=1.26f; saturation=0.88f; gamma=0.90f; vibrance=0.18f; colorTemp=0.24f; shadowLift=0.02f; sharpness=0.50f; fakeHdr=0.35f; } // The Batman '22
+            else if (id == 3) { brightness=0.04f; contrast=1.18f; saturation=0.95f; gamma=1.08f; vibrance=0.20f; colorTemp=-0.34f; shadowLift=0.16f; sharpness=0.70f; fakeHdr=0.15f; } // Detective Mode
+            else { brightness=0.01f; contrast=1.22f; saturation=1.24f; gamma=0.96f; vibrance=0.32f; colorTemp=-0.04f; shadowLift=0.06f; sharpness=0.50f; fakeHdr=0.45f; } // OLED Punch
+            syncSliders();
+            saveAndSync();
+        }
+
+        void syncToggles() {
+            bHud.setText("HUD: " + (ov.showHud ? "ON" : "OFF")); styleBtn(bHud, ov.showHud);
+            bCtrl.setText("Controls: " + (ov.showControls ? "ON" : "OFF")); styleBtn(bCtrl, ov.showControls);
+            for (int i = 0; i < 3; i++) styleBtn(upBtns[i], upscaler == i);
+            for (int i = 0; i < 4; i++) styleBtn(fgBtns[i], zerofg == i);
+        }
+
+        void syncSliders() {
+            updatingUI = true;
+            for (int i = 0; i < 9; i++) {
+                bars[i].setProgress(toProgress(i));
+                vals[i].setText(fmtVal(i));
+            }
+            updatingUI = false;
+        }
+
+        void saveAndSync() {
+            syncToggles();
+            SharedPreferences.Editor e = act.getSharedPreferences(FX_PREFS, Context.MODE_PRIVATE).edit();
+            e.putInt("up", upscaler).putInt("fg", zerofg)
+             .putFloat("br", brightness).putFloat("co", contrast).putFloat("sa", saturation).putFloat("ga", gamma)
+             .putFloat("vi", vibrance).putFloat("ct", colorTemp).putFloat("sl", shadowLift).putFloat("sh", sharpness).putFloat("hdr", fakeHdr)
+             .apply();
+            writeCfg();
+        }
+
+        void loadPrefs() {
+            SharedPreferences sp = act.getSharedPreferences(FX_PREFS, Context.MODE_PRIVATE);
+            upscaler = sp.getInt("up", 0); zerofg = sp.getInt("fg", 0);
+            brightness = sp.getFloat("br", 0f); contrast = sp.getFloat("co", 1f);
+            saturation = sp.getFloat("sa", 1f); gamma = sp.getFloat("ga", 1f);
+            vibrance = sp.getFloat("vi", 0f); colorTemp = sp.getFloat("ct", 0f);
+            shadowLift = sp.getFloat("sl", 0f); sharpness = sp.getFloat("sh", 0f);
+            fakeHdr = sp.getFloat("hdr", 0f);
+        }
+
+        void writeCfg() {
+            try {
+                java.io.File f = new java.io.File(act.getFilesDir(), "arkham_postfx.cfg");
+                String line = String.format(java.util.Locale.US, "%d %d %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f",
+                    upscaler, zerofg, brightness, contrast, saturation, gamma, vibrance, colorTemp, shadowLift, sharpness, fakeHdr);
+                java.io.FileOutputStream fos = new java.io.FileOutputStream(f);
+                fos.write(line.getBytes());
+                fos.close();
+            } catch (Exception ignored) {}
+        }
+
+        void open() {
+            if (isOpen) return;
+            isOpen = true;
+            syncToggles();
+            scrim.setVisibility(VISIBLE);
+            panel.setVisibility(VISIBLE);
+            panel.animate().translationX(0f).setDuration(190).start();
+        }
+
+        void close() {
+            if (!isOpen) return;
+            isOpen = false;
+            panel.animate().translationX(-panelW).setDuration(160).withEndAction(() -> {
+                panel.setVisibility(GONE);
+                scrim.setVisibility(GONE);
+            }).start();
+        }
+    }
+
 }
