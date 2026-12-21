@@ -106,6 +106,18 @@ public class ArkhamActivity extends SDLActivity {
         } catch (Exception ignored) {
         }
         super.onCreate(savedInstanceState);
+        try {
+            int rw = Integer.parseInt(getIntent().getStringExtra("res_w") != null ? getIntent().getStringExtra("res_w") : "0");
+            int rh = Integer.parseInt(getIntent().getStringExtra("res_h") != null ? getIntent().getStringExtra("res_h") : "0");
+            if (rw <= 0 || rh <= 0) {
+                android.content.SharedPreferences sp = getSharedPreferences("arkham_prefs", MODE_PRIVATE);
+                rw = sp.getInt("res_w", 0);
+                rh = sp.getInt("res_h", 0);
+            }
+            if (mSurface != null && rw >= 320 && rh >= 240 && rh <= 540) {
+                mSurface.getHolder().setFixedSize(rw * 2, rh * 2);
+            }
+        } catch (Throwable ignored) {}
         applyImmersiveFullscreen();
         if (mSurface != null) mSurface.getHolder().setFormat(android.graphics.PixelFormat.OPAQUE);
         if (mSurface != null) {
