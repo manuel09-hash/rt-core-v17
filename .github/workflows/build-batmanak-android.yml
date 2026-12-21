@@ -29,7 +29,7 @@ jobs:
           path: |
             build_ak
             thinlto_cache
-          key: batmanak-obj-arm64-o3-neon-pgouse-v1-htso2
+          key: batmanak-obj-arm64-o3-neon-pgouse-v1-wtso1
 
       - name: Cache SDL3 & Vulkan Headers
         id: cache-sdl
@@ -62,7 +62,7 @@ jobs:
           NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
           CC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang"
           export CC
-          find ak_src -name '*.c' | sort | xargs -P $(nproc) -I{} bash -c 'f="$1"; b="$(basename "$f" .c)"; out="build_ak/$b.o"; num="${b#code_}"; tso="-DRT_WRITE_TSO"; case "$num" in [0-9][0-9][0-9][0-9]) [ "$((10#$num))" -gt 80 ] && tso="-DRT_TSO=0" ;; esac; "$CC" -O3 -fvectorize -fslp-vectorize -fno-trapping-math -fno-math-errno -ffp-contract=fast -flto=thin -march=armv8.4-a+lse+rcpc -mtune=cortex-a720 -fprofile-instr-use=/tmp/ak.profdata -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -fPIC -c -DHOST_SDL3 -D__ANDROID__ -DRT_RELAX_FP $tso -fno-strict-aliasing -fwrapv -Wno-everything -Iwin64/runtime -I. -Iak_src "$f" -o "$out"' _ {}
+          find ak_src -name '*.c' | sort | xargs -P $(nproc) -I{} sh -c 'f="$1"; out="build_ak/$(basename "$f" .c).o"; "$CC" -O3 -fvectorize -fslp-vectorize -flto=thin -march=armv8.4-a+lse+rcpc -mtune=cortex-a720 -fprofile-instr-use=/tmp/ak.profdata -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -fPIC -c -DHOST_SDL3 -D__ANDROID__ -DRT_RELAX_FP -DRT_WRITE_TSO -fno-strict-aliasing -fwrapv -Wno-everything -Iwin64/runtime -I. -Iak_src "$f" -o "$out"' _ {}
           echo "=== BATMANAK COMPILE: $(ls build_ak/*.o | wc -l) / $(ls ak_src/*.c | wc -l) ==="
 
       - name: Hot-Patch & Recompile code_0000.c + code_0200.c
@@ -83,10 +83,10 @@ jobs:
           grep -q "rt_wait_nonzero64" ak_src/code_0000.c
           NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
           CC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang"
-          "$CC" -O3 -fvectorize -fslp-vectorize -flto=thin -march=armv8.4-a+lse+rcpc -mtune=cortex-a720 -fprofile-instr-use=/tmp/ak.profdata -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -fPIC -c -DHOST_SDL3 -D__ANDROID__ -DRT_RELAX_FP -DRT_WRITE_TSO -fno-trapping-math -fno-math-errno -ffp-contract=fast -fno-strict-aliasing -fwrapv -Wno-everything -Iwin64/runtime -I. -Iak_src ak_src/code_0000.c -o build_ak/code_0000.o
+          "$CC" -O3 -fvectorize -fslp-vectorize -flto=thin -march=armv8.4-a+lse+rcpc -mtune=cortex-a720 -fprofile-instr-use=/tmp/ak.profdata -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -fPIC -c -DHOST_SDL3 -D__ANDROID__ -DRT_RELAX_FP -DRT_WRITE_TSO -fno-strict-aliasing -fwrapv -Wno-everything -Iwin64/runtime -I. -Iak_src ak_src/code_0000.c -o build_ak/code_0000.o
           python3 -c 'p="ak_src/code_0166.c"; s=open(p).read(); t="void F_140e1c290(CPU *c) {"; assert t in s; open(p,"w").write(s.replace(t, t+" if(c->rcx<0x10000||c->rdx<0x10000){c->rsp+=8;return;}", 1))'
-          "$CC" -O3 -fvectorize -fslp-vectorize -flto=thin -march=armv8.4-a+lse+rcpc -mtune=cortex-a720 -fprofile-instr-use=/tmp/ak.profdata -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -fPIC -c -DHOST_SDL3 -D__ANDROID__ -DRT_RELAX_FP -DRT_TSO=0 -fno-trapping-math -fno-math-errno -ffp-contract=fast -fno-strict-aliasing -fwrapv -Wno-everything -Iwin64/runtime -I. -Iak_src ak_src/code_0166.c -o build_ak/code_0166.o
-          "$CC" -O3 -fvectorize -fslp-vectorize -flto=thin -march=armv8.4-a+lse+rcpc -mtune=cortex-a720 -fprofile-instr-use=/tmp/ak.profdata -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -fPIC -c -DHOST_SDL3 -D__ANDROID__ -DRT_RELAX_FP -DRT_TSO=0 -fno-trapping-math -fno-math-errno -ffp-contract=fast -fno-strict-aliasing -fwrapv -Wno-everything -Iwin64/runtime -I. -Iak_src ak_src/code_0200.c -o build_ak/code_0200.o
+          "$CC" -O3 -fvectorize -fslp-vectorize -flto=thin -march=armv8.4-a+lse+rcpc -mtune=cortex-a720 -fprofile-instr-use=/tmp/ak.profdata -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -fPIC -c -DHOST_SDL3 -D__ANDROID__ -DRT_RELAX_FP -DRT_WRITE_TSO -fno-strict-aliasing -fwrapv -Wno-everything -Iwin64/runtime -I. -Iak_src ak_src/code_0166.c -o build_ak/code_0166.o
+          "$CC" -O3 -fvectorize -fslp-vectorize -flto=thin -march=armv8.4-a+lse+rcpc -mtune=cortex-a720 -fprofile-instr-use=/tmp/ak.profdata -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -fPIC -c -DHOST_SDL3 -D__ANDROID__ -DRT_RELAX_FP -DRT_WRITE_TSO -fno-strict-aliasing -fwrapv -Wno-everything -Iwin64/runtime -I. -Iak_src ak_src/code_0200.c -o build_ak/code_0200.o
           for fn in 14108d7a0 140df71f0 14000a4e0 14108e3c0; do
             F=$(grep -rl "^void F_${fn}(CPU" ak_src/*.c | head -1)
             if [ -n "$F" ]; then
@@ -98,7 +98,7 @@ jobs:
                 sed -i "0,/c->fn = 0x${fn}ull;/s//c->fn = 0x${fn}ull; { extern void rt_log(const char *, ...); extern uint32_t rt_thread_id(void); rt_log(\"[trace] F_${fn} enter tid=%u\", rt_thread_id()); }/" "$F"
               fi
               out="build_ak/$(basename "$F" .c).o"
-              "$CC" -O3 -fvectorize -fslp-vectorize -flto=thin -march=armv8.4-a+lse+rcpc -mtune=cortex-a720 -fprofile-instr-use=/tmp/ak.profdata -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -fPIC -c -DHOST_SDL3 -D__ANDROID__ -DRT_RELAX_FP -DRT_WRITE_TSO -fno-trapping-math -fno-math-errno -ffp-contract=fast -fno-strict-aliasing -fwrapv -Wno-everything -Iwin64/runtime -I. -Iak_src "$F" -o "$out"
+              "$CC" -O3 -fvectorize -fslp-vectorize -flto=thin -march=armv8.4-a+lse+rcpc -mtune=cortex-a720 -fprofile-instr-use=/tmp/ak.profdata -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -fPIC -c -DHOST_SDL3 -D__ANDROID__ -DRT_RELAX_FP -DRT_WRITE_TSO -fno-strict-aliasing -fwrapv -Wno-everything -Iwin64/runtime -I. -Iak_src "$F" -o "$out"
               echo "✅ Hot-patched $F ($fn)"
             fi
           done
@@ -118,7 +118,7 @@ jobs:
           open(p, "w").write(s)
           print("✅ Guarded F_14108f090 against NULL ViewportRHI")
           PYEOF
-          "$CC" -O3 -fvectorize -fslp-vectorize -flto=thin -march=armv8.4-a+lse+rcpc -mtune=cortex-a720 -fprofile-instr-use=/tmp/ak.profdata -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -fPIC -c -DHOST_SDL3 -D__ANDROID__ -DRT_RELAX_FP -DRT_TSO=0 -fno-trapping-math -fno-math-errno -ffp-contract=fast -fno-strict-aliasing -fwrapv -Wno-everything -Iwin64/runtime -I. -Iak_src ak_src/code_0199.c -o build_ak/code_0199.o
+          "$CC" -O3 -fvectorize -fslp-vectorize -flto=thin -march=armv8.4-a+lse+rcpc -mtune=cortex-a720 -fprofile-instr-use=/tmp/ak.profdata -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -fPIC -c -DHOST_SDL3 -D__ANDROID__ -DRT_RELAX_FP -DRT_WRITE_TSO -fno-strict-aliasing -fwrapv -Wno-everything -Iwin64/runtime -I. -Iak_src ak_src/code_0199.c -o build_ak/code_0199.o
           python3 - << 'PYEOF2'
           p = "ak_src/code_0149.c"
           s = open(p).read()
@@ -129,7 +129,7 @@ jobs:
           open(p, "w").write(s)
           print("✅ Patched F_140c20450 in code_0149.c")
           PYEOF2
-          "$CC" -O3 -fvectorize -fslp-vectorize -flto=thin -march=armv8.4-a+lse+rcpc -mtune=cortex-a720 -fprofile-instr-use=/tmp/ak.profdata -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -fPIC -c -DHOST_SDL3 -D__ANDROID__ -DRT_RELAX_FP -DRT_TSO=0 -fno-trapping-math -fno-math-errno -ffp-contract=fast -fno-strict-aliasing -fwrapv -Wno-everything -Iwin64/runtime -I. -Iak_src ak_src/code_0149.c -o build_ak/code_0149.o
+          "$CC" -O3 -fvectorize -fslp-vectorize -flto=thin -march=armv8.4-a+lse+rcpc -mtune=cortex-a720 -fprofile-instr-use=/tmp/ak.profdata -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -fPIC -c -DHOST_SDL3 -D__ANDROID__ -DRT_RELAX_FP -DRT_WRITE_TSO -fno-strict-aliasing -fwrapv -Wno-everything -Iwin64/runtime -I. -Iak_src ak_src/code_0149.c -o build_ak/code_0149.o
           python3 - << 'PYEOF3'
           p = "ak_src/code_0000.c"
           s = open(p).read()
@@ -143,7 +143,7 @@ jobs:
           open(p, "w").write(s)
           print("✅ Stubbed F_140005080 & F_140005150 (GameWorks PSM) in code_0000.c")
           PYEOF3
-          "$CC" -O3 -fvectorize -fslp-vectorize -flto=thin -march=armv8.4-a+lse+rcpc -mtune=cortex-a720 -fprofile-instr-use=/tmp/ak.profdata -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -fPIC -c -DHOST_SDL3 -D__ANDROID__ -DRT_RELAX_FP -DRT_WRITE_TSO -fno-trapping-math -fno-math-errno -ffp-contract=fast -fno-strict-aliasing -fwrapv -Wno-everything -Iwin64/runtime -I. -Iak_src ak_src/code_0000.c -o build_ak/code_0000.o
+          "$CC" -O3 -fvectorize -fslp-vectorize -flto=thin -march=armv8.4-a+lse+rcpc -mtune=cortex-a720 -fprofile-instr-use=/tmp/ak.profdata -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -fPIC -c -DHOST_SDL3 -D__ANDROID__ -DRT_RELAX_FP -DRT_WRITE_TSO -fno-strict-aliasing -fwrapv -Wno-everything -Iwin64/runtime -I. -Iak_src ak_src/code_0000.c -o build_ak/code_0000.o
 
       - name: Cache Compiled PhysX/APEX Objects
         id: cache-physx
