@@ -1092,8 +1092,19 @@ public class ArkhamActivity extends SDLActivity {
             selectTab(1);
         }
 
+        int engineTier = getIntent().getIntExtra("ARKHAM_TIER", 2);
         void buildPerfTab() {
             addTitle("WAYNETECH PERFORMANCE", "Normal & Flagship Upscalers, AA, ZeroFG & NPU");
+
+            addSection("UE3 ENGINE TIER (LIVE)");
+            addRow(new String[]{"POTATO", "LOW", "MED", "HIGH", "ULTRA"}, new int[]{0,1,2,3,4}, engineTier, v -> {
+                engineTier = v;
+                try {
+                    java.io.FileWriter fw = new java.io.FileWriter("/sdcard/Download/ArkhamKnightRecomp/arkham_tier.cfg");
+                    fw.write(String.valueOf(v));
+                    fw.close();
+                } catch (Exception ignored) {}
+            });
 
             addSection("UPSCALER (NORMAL PHONES)");
             addRow(new String[]{"Off", "SGSR 1.0", "FSR 1.0", "NIS"}, new int[]{0,1,2,3}, upscaler, v -> upscaler = v);
