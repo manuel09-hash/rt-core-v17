@@ -53,6 +53,7 @@ public class LauncherActivity extends Activity {
     private static final String KEY_RES = "selected_res_idx";
     private static final String KEY_ASPECT = "selected_aspect_idx";
     private static final String KEY_FPS = "selected_fps_idx";
+    private static final String KEY_TIER = "selected_tier_idx";
     private static final String KEY_ENV = "custom_env_vars";
     private static final String KEY_GAME_DIR = "selected_game_dir";
 
@@ -80,7 +81,7 @@ public class LauncherActivity extends Activity {
     }
 
     private ScrollView mainScroll;
-    private Spinner driverSpinner, aspectSpinner, resSpinner, fpsSpinner;
+    private Spinner driverSpinner, aspectSpinner, resSpinner, fpsSpinner, tierSpinner;
     private TextView pillExe, pillDriver, gameDirShort, envToggle;
     private EditText envEdit;
     private boolean envExpanded = false;
@@ -218,6 +219,14 @@ public class LauncherActivity extends Activity {
         fpsSpinner = makeGlassSpinner();
         setupSpinner(fpsSpinner, fpsList, KEY_FPS, 0);
         fpsCard.addView(fpsSpinner);
+        TextView tierLbl = makeSectionLabel("MOBILE ENGINE TIER");
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        tlp.topMargin = dp(10);
+        fpsCard.addView(tierLbl, tlp);
+        List<String> tierModes = Arrays.asList("Potato (Max FPS)", "Low (Handheld)", "Medium (Balanced)", "High (Console)", "Ultra (PC Full)");
+        tierSpinner = makeGlassSpinner();
+        setupSpinner(tierSpinner, tierModes, KEY_TIER, 2);
+        fpsCard.addView(tierSpinner);
 
         LinearLayout.LayoutParams colL = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         colL.rightMargin = dp(8);
@@ -613,6 +622,7 @@ public class LauncherActivity extends Activity {
         FpsItem f = (fPos >= 0 && fPos < fpsList.size()) ? fpsList.get(fPos) : fpsList.get(0);
 
         Intent intent = new Intent(this, ArkhamActivity.class);
+        intent.putExtra("ARKHAM_TIER", tierSpinner != null ? tierSpinner.getSelectedItemPosition() : 2);
         intent.putExtra("game_dir", getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_GAME_DIR, DEFAULT_GAME_DIR));
         if (d.dir != null) {
             intent.putExtra("driver_dir", d.dir);

@@ -48,6 +48,9 @@ public class ArkhamActivity extends SDLActivity {
             Os.unsetenv("DXVK_HUD"); // Replaced by our native Perf HUD
             Os.setenv("ARKHAM_POSTFX_CFG", new java.io.File(getFilesDir(), "arkham_postfx.cfg").getAbsolutePath(), true);
             String cacheDir = getCacheDir().getAbsolutePath();
+            int akTier = getIntent().getIntExtra("ARKHAM_TIER", 2);
+            Os.setenv("ARKHAM_TIER", String.valueOf(akTier), true);
+            try { java.io.File tf = new java.io.File("/sdcard/Download/ArkhamKnightRecomp/arkham_tier.cfg"); tf.getParentFile().mkdirs(); java.io.FileOutputStream fos = new java.io.FileOutputStream(tf); fos.write(String.valueOf(akTier).getBytes()); fos.close(); } catch (Throwable ignored) {}
             Os.setenv("DXVK_STATE_CACHE", "1", true);
             Os.setenv("DXVK_STATE_CACHE_PATH", cacheDir, true);
             Os.setenv("MESA_SHADER_CACHE_DIR", cacheDir, true);
@@ -89,7 +92,7 @@ public class ArkhamActivity extends SDLActivity {
             String gameDir = it != null ? it.getStringExtra("game_dir") : null;
             if (gameDir != null && !gameDir.isEmpty()) Os.setenv("ARKHAM_GAME_DIR", gameDir, true);
             else Os.unsetenv("ARKHAM_GAME_DIR");
-            Os.setenv("DXVK_CONFIG", "dxvk.tilerMode=True;d3d11.relaxedGraphicsBarriers=True;dxvk.enableMemoryDefrag=False;d3d11.maxFrameLatency=3;d3d11.relaxedBarriers=True;d3d11.constantBufferRangeCheck=False;d3d11.invariantPosition=False;dxvk.numCompilerThreads=2", true);
+            Os.setenv("DXVK_CONFIG", "dxvk.tilerMode=True;dxvk.enableGraphicsPipelineLibrary=True;dxvk.numCompilerThreads=3;dxvk.enableMemoryDefrag=True;dxvk.trackPipelineLifetime=True;d3d11.dcSingleUseMode=True;d3d11.relaxedGraphicsBarriers=True;d3d11.maxFrameLatency=3;d3d11.relaxedBarriers=True;d3d11.constantBufferRangeCheck=False;d3d11.invariantPosition=False", true);
             String customEnv = it != null ? it.getStringExtra("custom_env") : null;
             if (customEnv != null && !customEnv.trim().isEmpty()) {
                 for (String rawLine : customEnv.split("\n")) {

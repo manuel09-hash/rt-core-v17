@@ -2450,6 +2450,80 @@ void I_kernel32_dll_GetProfileIntA(CPU *c) {
 // host: the calling thread (GetCurrentThread's pseudo handle) or any running thread by its handle (the engine's
 // performance overlay samples its worker threads this way: zeros hid their CPU rows).
 #include "host/process.h"
+#include <sys/stat.h>
+static volatile int g_ak_live_tier = -1;
+static volatile uint32_t g_ak_tier_poll = 0;
+int ak_engine_live_tier(void) {
+    int cur = __atomic_load_n(&g_ak_live_tier, __ATOMIC_RELAXED);
+    if (__builtin_expect(cur < 0, 0)) {
+        const char *s = getenv("ARKHAM_TIER");
+        cur = s ? atoi(s) : 2;
+        if (cur < 0) cur = 0; else if (cur > 4) cur = 4;
+        __atomic_store_n(&g_ak_live_tier, cur, __ATOMIC_RELAXED);
+    }
+    if (__builtin_expect((++g_ak_tier_poll & 2047u) == 0u, 0)) {
+        int fd = open("/sdcard/Download/ArkhamKnightRecomp/arkham_tier.cfg", O_RDONLY);
+        if (fd >= 0) {
+            char b[8] = {0};
+            if (read(fd, b, 4) > 0 && b[0] >= '0' && b[0] <= '4') {
+                cur = b[0] - '0';
+                __atomic_store_n(&g_ak_live_tier, cur, __ATOMIC_RELAXED);
+            }
+            close(fd);
+        }
+    }
+    return cur;
+}
+#ifdef __ANDROID__
+#include <dirent.h>
+#include <sched.h>
+#include <sys/syscall.h>
+#include <sys/resource.h>
+volatile int32_t g_ak_main_tid = 0, g_ak_render_tid = 0, g_ak_dxvk_cs_tid = 0;
+static pthread_once_t g_ak_gov_once = PTHREAD_ONCE_INIT;
+static void *ak_topology_governor(void *arg) {
+    (void)arg;
+    pid_t pid = getpid(); g_ak_main_tid = (int32_t)pid;
+    for (uint32_t iter = 0; ; iter++) {
+        DIR *d = opendir("/proc/self/task");
+        if (d) {
+            int tr = ak_engine_live_tier();
+            struct dirent *de;
+            while ((de = readdir(d)) != NULL) {
+                if (de->d_name[0] < '1' || de->d_name[0] > '9') continue;
+                int tid = atoi(de->d_name); if (tid <= 0) continue;
+                char pbuf[64], comm[32] = {0};
+                snprintf(pbuf, sizeof(pbuf), "/proc/self/task/%d/comm", tid);
+                int fd = open(pbuf, O_RDONLY);
+                if (fd >= 0) { ssize_t r = read(fd, comm, sizeof(comm) - 1); close(fd); if (r > 0 && comm[r-1] == 10) comm[r-1] = 0; }
+                cpu_set_t cs; CPU_ZERO(&cs); int prio = 0;
+                if (tid == (int)pid) {
+                    CPU_SET(7, &cs); prio = -10; /* GameThread EXCLUSIVE Prime X4 */
+                } else if (strstr(comm, "RenderingThread")) {
+                    CPU_SET(6, &cs); prio = -10; g_ak_render_tid = tid;
+                } else if (strstr(comm, "dxvk-cs") || strstr(comm, "dxvk-submit") || strstr(comm, "dxvk-queue") || strstr(comm, "dxvk-present") || strstr(comm, "erofg") || strstr(comm, "ZeroFG")) {
+                    CPU_SET(4, &cs); CPU_SET(5, &cs); prio = -8; /* GPU Feeder parallel on Big A720 #4-5 */
+                    if (strstr(comm, "dxvk-cs")) g_ak_dxvk_cs_tid = tid;
+                } else if (strstr(comm, "dxvk-shader") || strstr(comm, "disk$") || strstr(comm, "tu_") || strstr(comm, "AK::") || strstr(comm, "AK ") || strstr(comm, "XAudio") || strstr(comm, "Hydra") || strstr(comm, "ak_ra_bg") || strstr(comm, "SDL")) {
+                    CPU_SET(0, &cs); CPU_SET(1, &cs); CPU_SET(2, &cs); prio = 5;
+                } else if (tr <= 1 && (strstr(comm, "Turbulence") || strstr(comm, "Apex") || strstr(comm, "APEX"))) {
+                    CPU_SET(1, &cs); CPU_SET(2, &cs); CPU_SET(3, &cs); prio = 2; /* Mobile Physics budget on Low/Potato */
+                } else {
+                    CPU_SET(3, &cs); CPU_SET(4, &cs); CPU_SET(5, &cs); prio = -2;
+                }
+                syscall(__NR_sched_setaffinity, tid, sizeof(cs), &cs);
+                setpriority(PRIO_PROCESS, tid, prio);
+            }
+            closedir(d);
+        }
+        usleep(iter < 20 ? 1500000 : 3500000);
+    }
+    return NULL;
+}
+static void ak_start_gov_once(void) { pthread_t th; if (pthread_create(&th, NULL, ak_topology_governor, NULL) == 0) pthread_detach(th); }
+__attribute__((constructor(109))) static void ak_boot_gov(void) { pthread_once(&g_ak_gov_once, ak_start_gov_once); }
+#endif
+
 // The CPU times of another running thread; 0 when the handle isn't one or the host can't tell.
 static int other_thread_cpu_time(uint64_t handle, uint64_t *user_ns, uint64_t *kernel_ns) {
     h_lock();

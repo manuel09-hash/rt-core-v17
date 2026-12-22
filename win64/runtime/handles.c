@@ -499,6 +499,20 @@ void I_kernel32_dll_SetEvent(CPU *c) {
     }
     RET(1);
 }
+void rt_futex_signal_event(uint64_t h) {
+    HObj *obj = h_get_fast(h);
+    if (__builtin_expect(!obj || obj->type != HT_EVENT, 0)) return;
+    __atomic_store_n(&obj->state, 1, __ATOMIC_SEQ_CST);
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    if (__builtin_expect(__atomic_load_n(&obj->obj_waiters, __ATOMIC_RELAXED) > 0, 0))
+        ak_futex_wake(&obj->state, obj->manual ? 0x7fffffff : 1);
+    if (__builtin_expect(__atomic_load_n(&obj->multi_waiters, __ATOMIC_RELAXED) > 0, 0)) {
+        pthread_mutex_lock(&handles_mutex);
+        HObj *re = h_get(h);
+        if (re) h_wake(re);
+        pthread_mutex_unlock(&handles_mutex);
+    }
+}
 void I_kernel32_dll_ResetEvent(CPU *c) {
     HObj *obj = h_get_fast(A0);
     if (__builtin_expect(obj && obj->type == HT_EVENT, 1)) {

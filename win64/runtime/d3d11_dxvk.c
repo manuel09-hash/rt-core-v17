@@ -246,14 +246,18 @@ static void qx_track_buf(void *obj, const D3D11_BUFFER_DESC *desc) {
     if (qx_used_slots < (QX_SLOTS * 3) / 4) {
         size_t slot = slot_of((uint64_t)(uintptr_t)obj, QX_SLOTS);
         size_t tomb = QX_SLOTS;
+        size_t chosen = QX_SLOTS;
         for (size_t n = 0; n < QX_SLOTS; n++, slot = (slot + 1) & (QX_SLOTS - 1)) {
-            if (qx_tbl[slot].state == 0) { if (tomb < QX_SLOTS) slot = tomb; break; }
+            if (qx_tbl[slot].state == 0) { chosen = (tomb < QX_SLOTS) ? tomb : slot; break; }
             if (qx_tbl[slot].state == 3 && tomb == QX_SLOTS) tomb = slot;
             if ((qx_tbl[slot].state == 1 || qx_tbl[slot].state == 2) && qx_tbl[slot].obj == obj) {
                 pthread_mutex_unlock(&qx_mu);
                 return;
             }
         }
+        if (chosen >= QX_SLOTS) chosen = tomb;
+        if (chosen >= QX_SLOTS) { pthread_mutex_unlock(&qx_mu); return; }
+        slot = chosen;
         qx_tbl[slot].obj = obj;
         qx_tbl[slot].state = 1;
         qx_tbl[slot].kind = 1;
@@ -271,14 +275,18 @@ static void qx_track_tex(void *obj, const D3D11_TEXTURE2D_DESC *desc) {
     if (qx_used_slots < (QX_SLOTS * 3) / 4) {
         size_t slot = slot_of((uint64_t)(uintptr_t)obj, QX_SLOTS);
         size_t tomb = QX_SLOTS;
+        size_t chosen = QX_SLOTS;
         for (size_t n = 0; n < QX_SLOTS; n++, slot = (slot + 1) & (QX_SLOTS - 1)) {
-            if (qx_tbl[slot].state == 0) { if (tomb < QX_SLOTS) slot = tomb; break; }
+            if (qx_tbl[slot].state == 0) { chosen = (tomb < QX_SLOTS) ? tomb : slot; break; }
             if (qx_tbl[slot].state == 3 && tomb == QX_SLOTS) tomb = slot;
             if ((qx_tbl[slot].state == 1 || qx_tbl[slot].state == 2) && qx_tbl[slot].obj == obj) {
                 pthread_mutex_unlock(&qx_mu);
                 return;
             }
         }
+        if (chosen >= QX_SLOTS) chosen = tomb;
+        if (chosen >= QX_SLOTS) { pthread_mutex_unlock(&qx_mu); return; }
+        slot = chosen;
         qx_tbl[slot].obj = obj;
         qx_tbl[slot].state = 1;
         qx_tbl[slot].kind = 2;
@@ -432,8 +440,13 @@ static void ak_adpf_tick(void) {
             if (get_mgr && create_s && ak_adpf_report_fn) {
                 void *mgr = get_mgr();
                 if (mgr) {
-                    int32_t tid = (int32_t)syscall(SYS_gettid);
-                    ak_adpf_sess = create_s(mgr, &tid, 1, 16666667LL);
+                    extern volatile int32_t g_ak_main_tid, g_ak_render_tid, g_ak_dxvk_cs_tid;
+                int32_t tids[4]; size_t ntid = 0;
+                tids[ntid++] = (int32_t)syscall(SYS_gettid);
+                if (g_ak_main_tid > 0 && g_ak_main_tid != tids[0]) tids[ntid++] = g_ak_main_tid;
+                if (g_ak_render_tid > 0 && g_ak_render_tid != tids[0]) tids[ntid++] = g_ak_render_tid;
+                if (g_ak_dxvk_cs_tid > 0) tids[ntid++] = g_ak_dxvk_cs_tid;
+                    ak_adpf_sess = create_s(mgr, tids, ntid, 16666667LL);
                 }
             }
         }
@@ -488,7 +501,14 @@ typedef struct {
     uint32_t rt_n;
     void *rtv[8];
     void *dsv;
+    uint32_t epoch;
 } AkCtxCache;
+extern int ak_engine_live_tier(void);
+static volatile uint32_t g_ak_cache_epoch = 1;
+static uint32_t g_ak_frame_draws = 0;
+static int g_ak_in_shadow_pass = 0;
+static void *g_ak_main_dsv = NULL;
+static float g_ak_vp_w = 0.0f, g_ak_vp_h = 0.0f;
 
 static AkCtxCache g_ak_ctx_fallback[4];
 static __thread uint32_t g_ak_query_spins = 0;
@@ -499,7 +519,7 @@ static inline AkCtxCache *ak_get_bank(CPU *c) {
         AkCtxCache **pp = (AkCtxCache **)(uintptr_t)(c->gsbase + 0x1908);
         AkCtxCache *b = *pp;
         if (__builtin_expect(!b, 0)) { b = (AkCtxCache *)calloc(4, sizeof(AkCtxCache)); *pp = b; }
-        if (b) return b;
+        if (b) { AkCtxCache *_rb = (b); uint32_t _gep = __atomic_load_n(&g_ak_cache_epoch, __ATOMIC_ACQUIRE); if (__builtin_expect(_rb->epoch != _gep, 0)) { memset(_rb, 0, 4 * sizeof(AkCtxCache)); _rb->epoch = _gep; } return _rb; }
     }
     return g_ak_ctx_fallback;
 }
@@ -553,6 +573,19 @@ static int call_known_function(CPU *c, uint64_t target) {
     __atomic_fetch_add(&ak_prof_calls, 1, __ATOMIC_RELAXED);
     if (function->shim == T_ID3D11DeviceContext_DrawIndexed || function->shim == T_ID3D11DeviceContext_Draw) {
         __atomic_fetch_add(&ak_prof_draws, 1, __ATOMIC_RELAXED);
+        { uint32_t _fd = ++g_ak_frame_draws; int _tr = ak_engine_live_tier();
+          if (_tr < 4) {
+              if (g_ak_in_shadow_pass) {
+                  if (_tr <= 1) return 1; /* Low/Potato: skip offscreen city shadow cascades (baked lighting & neon intact!) */
+                  uint32_t _ic = (uint32_t)c->rdx;
+                  if (_tr == 2 && _ic < 240u) return 1; /* Medium: hero & building shadows only */
+                  if (_tr == 3 && _ic < 90u) return 1;  /* High: skip micro shadow casters */
+              } else if (function->shim == T_ID3D11DeviceContext_DrawIndexedInstanced) {
+                  static const uint32_t _cap[4] = { 145u, 220u, 320u, 450u };
+                  if (_fd > _cap[_tr] && (uint32_t)c->rdx <= 12u && (uint32_t)c->r8 >= 6u) return 1;
+              }
+          }
+        }
         function->shim(c, target);
     } else if (function->shim == T_ID3D11DeviceContext_Map) {
         __atomic_fetch_add(&ak_prof_maps, 1, __ATOMIC_RELAXED);
@@ -562,7 +595,7 @@ static int call_known_function(CPU *c, uint64_t target) {
         ak_prof_si = (uint32_t)c->rdx;
         function->shim(c, target);
         uint64_t _now = ak_rd_cnt();
-        ak_adpf_tick();
+        g_ak_frame_draws = 0; g_ak_in_shadow_pass = 0; ak_adpf_tick();
         __atomic_fetch_add(&ak_prof_present_t, _now - _t0, __ATOMIC_RELAXED);
         ak_inval_cache_c(c, NULL);
         __atomic_fetch_add(&g_arkham_present_frames, 1, __ATOMIC_RELAXED);
@@ -726,12 +759,13 @@ static int call_known_function(CPU *c, uint64_t target) {
     } else if (function->shim == T_ID3D11DeviceContext_GetData) {
         __atomic_fetch_add(&ak_prof_gds, 1, __ATOMIC_RELAXED);
         void *qptr = (void *)(uintptr_t)c->rdx;
-        uint32_t qflags = (uint32_t)c->r9;
+        uint32_t orig_fl = (uint32_t)c->r9;
+        if (qptr != g_ak_last_query || g_ak_query_spins != 4u) c->r9 = orig_fl | 1u; /* DONOTFLUSH: protect Adreno TBDR renderpass! */
         function->shim(c, target);
-        if ((uint32_t)c->rax == 1u && !(qflags & 1u) && qptr == g_ak_last_query) {
+        c->r9 = orig_fl;
+        if ((uint32_t)c->rax == 1u && qptr == g_ak_last_query) {
             g_ak_query_spins++;
-            if (g_ak_query_spins > 32) usleep(25);
-            else if (g_ak_query_spins > 8) sched_yield();
+            if (g_ak_query_spins > 12u) sched_yield();
         } else {
             g_ak_last_query = ((uint32_t)c->rax == 1u) ? qptr : NULL;
             g_ak_query_spins = 0;
@@ -740,10 +774,13 @@ static int call_known_function(CPU *c, uint64_t target) {
     } else if (function->qx_kind == 1) {
         void *self = (void *)(uintptr_t)c->rcx;
         function->shim(c, target);
-        if (c->rax == 1 && self && qx_on_release_one(self))
+        if (c->rax == 1 && self && qx_on_release_one(self)) {
+            __atomic_fetch_add(&g_ak_cache_epoch, 1u, __ATOMIC_RELEASE);
             c->rax = 0;
-        if (c->rax == 0)
+        } else if (c->rax == 0) {
+            __atomic_fetch_add(&g_ak_cache_epoch, 1u, __ATOMIC_RELEASE);
             ak_inval_cache_c(c, NULL);
+        }
     } else if (function->qx_kind == 2) {
         const D3D11_BUFFER_DESC *bdesc = (const D3D11_BUFFER_DESC *)(uintptr_t)c->rdx;
         const void *init_data = (const void *)(uintptr_t)c->r8;
