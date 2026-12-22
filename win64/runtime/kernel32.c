@@ -234,18 +234,74 @@ static void ak_init_core_masks(void) {
     }
 }
 
+static uint64_t g_ak_csp3_game = 0, g_ak_csp3_work = 0, g_ak_csp3_bg = 0;
+static volatile int g_ak_csp3_inited = 0;
+static int g_ak_csp3_hetero = 0;
+static _Thread_local uint8_t t_ak_tier = 0;
+
+static void ak_csp3_init_masks(void) {
+    if (__atomic_load_n(&g_ak_csp3_inited, __ATOMIC_ACQUIRE)) return;
+    uint64_t m_game = 0, m_work = 0, m_bg = 0;
+    long freqs[16]; int n = 0; long min_f = 0x7fffffffL, max_f = 0;
+    for (int i = 0; i < 16; i++) {
+        freqs[i] = -1;
+        char p[96];
+        snprintf(p, sizeof(p), "/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq", i);
+        FILE *fp = fopen(p, "r");
+        if (fp) {
+            long f = -1;
+            if (fscanf(fp, "%ld", &f) == 1 && f > 0) {
+                freqs[i] = f; n++;
+                if (f < min_f) min_f = f;
+                if (f > max_f) max_f = f;
+            }
+            fclose(fp);
+        }
+    }
+    if (n >= 4 && max_f > min_f) {
+        int prime_cpu = -1;
+        for (int i = 0; i < 16; i++) {
+            if (freqs[i] <= 0) continue;
+            if (freqs[i] == min_f) {
+                m_bg |= (1ull << i);
+            } else {
+                m_game |= (1ull << i);
+                if (freqs[i] == max_f) prime_cpu = i;
+                else m_work |= (1ull << i);
+            }
+        }
+        if (!m_work) {
+            m_work = m_game;
+            if (prime_cpu >= 0) m_work &= ~(1ull << prime_cpu);
+        }
+        g_ak_csp3_game = m_game; g_ak_csp3_work = m_work; g_ak_csp3_bg = m_bg;
+        g_ak_csp3_hetero = 1;
+    }
+    __atomic_store_n(&g_ak_csp3_inited, 1, __ATOMIC_RELEASE);
+}
+
+static inline void ak_apply_tier(uint8_t tier) {
+    if (!g_ak_csp3_hetero || !tier) return;
+    uint64_t mask = (tier == 1) ? g_ak_csp3_game :
+                    (tier == 2) ? g_ak_csp3_work : g_ak_csp3_bg;
+    if (mask) syscall(SYS_sched_setaffinity, 0, sizeof(mask), &mask);
+}
+
 static void ak_pin_thread_by_name(const char *name) {
     prctl(PR_SET_TIMERSLACK, 1, 0, 0, 0);
     if (!name || !*name) return;
-    if (!g_ak_cores_inited) ak_init_core_masks();
-    if (!g_ak_has_hetero) return;
+    if (!g_ak_csp3_inited) ak_csp3_init_masks();
+    if (!g_ak_csp3_hetero) return;
+    uint8_t tier = 2;
     if (strstr(name, "RenderingThread") || strstr(name, "GameThread")) {
-        syscall(SYS_sched_setaffinity, 0, sizeof(g_ak_big_mask), &g_ak_big_mask);
+        tier = 1;
     } else if (strstr(name, "Hydra") || strstr(name, "Async") || strstr(name, "Audio") ||
                strstr(name, "Wwise") || strstr(name, "Stat") || strstr(name, "Http") ||
-               strstr(name, "Telemetry")) {
-        syscall(SYS_sched_setaffinity, 0, sizeof(g_ak_little_mask), &g_ak_little_mask);
+               strstr(name, "Telemetry") || strstr(name, "dxvk")) {
+        tier = 3;
     }
+    t_ak_tier = tier;
+    ak_apply_tier(tier);
 }
 
 static inline uint64_t ak_fast_ns(void) {
@@ -266,6 +322,12 @@ static inline uint64_t ak_fast_ns(void) {
 #endif
 
 void I_kernel32_dll_QueryPerformanceCounter(CPU *c) {
+#ifdef __ANDROID__
+    if (__builtin_expect(c->gsbase != 0, 1)) {
+        uint32_t *tk = (uint32_t *)(uintptr_t)(c->gsbase + 0x1920ull);
+        if (__builtin_expect(((++(*tk)) & 0x3FFFu) == 0u, 0)) ak_apply_tier(t_ak_tier);
+    }
+#endif
 #ifdef __ANDROID__
     wr64(A0, ak_fast_ns());
 #else
@@ -1872,6 +1934,14 @@ void I_kernel32_dll_OutputDebugStringW(CPU *c) {
 #define CXX_EXCEPTION_ARGUMENTS 3
 void rt_cxx_throw(CPU *c, uint64_t object, uint64_t throw_info);
 void I_kernel32_dll_RaiseException(CPU *c) {
+    if ((uint32_t)A0 == 1u) {
+        static int s_ue3_warn = 0;
+        if (s_ue3_warn < 8) {
+            s_ue3_warn++;
+            rt_log("[win32] UE3 non-fatal RaiseException(0x1) ignored (#%d)\n", s_ue3_warn);
+        }
+        return;
+    }
     if ((uint32_t)A0 == MS_VC_EXCEPTION) {
         uint64_t info = A3;
         if (info && (uint32_t)rd64(info) == THREADNAME_INFO_TYPE) {

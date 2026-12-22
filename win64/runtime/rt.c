@@ -113,28 +113,20 @@ void rt_register_module(const GModule *module) {
 }
 // Direct lookup for 16-byte-aligned function addresses (nearly all of them): one load instead of a
 // binary search over ~144k entries on every indirect call. Read-only after startup.
-gfn *rt_fast_tab;
-uint64_t rt_fast_lo;   // the table covers .text only (~16 MB)
-uint64_t rt_fast_n;
+__attribute__((visibility("hidden"))) gfn rt_fast_tab[RT_FAST_N];
+uint64_t rt_fast_lo = RT_FAST_LO;
+uint64_t rt_fast_n = RT_FAST_N;
 __attribute__((constructor(102))) static void fast_init(void) {
-    for (int i = 0; i < ngsections; i++)
-        if (!strcmp(gsections[i].name, ".text")) {
-            rt_fast_lo = gsections[i].va;
-            rt_fast_n = (gsections[i].vsize + 15) / 16;
-        }
-    if (!rt_fast_n)
-        return;
-    rt_fast_tab = calloc(rt_fast_n, sizeof(gfn));
     for (int i = 0; i < ngfuncs; i++) {
-        uint64_t offset = gfuncs[i].addr - rt_fast_lo;
-        if (gfuncs[i].addr >= rt_fast_lo && !(offset & 15) && offset / 16 < rt_fast_n)
+        uint64_t offset = gfuncs[i].addr - RT_FAST_LO;
+        if (gfuncs[i].addr >= RT_FAST_LO && !(offset & 15ull) && offset / 16 < RT_FAST_N)
             rt_fast_tab[offset / 16] = gfuncs[i].fn;
     }
 }
 static gfn rt_find_func_uncached(uint64_t address) {
     if (address >= gimage_base && address < gimage_base + gimage_size) {
         uint64_t offset = address - rt_fast_lo;
-        if (rt_fast_tab && !(offset & 15) && offset / 16 < rt_fast_n) {
+        if (!(offset & 15ull) && offset / 16 < RT_FAST_N) {
             gfn function = rt_fast_tab[offset / 16];
             if (function)
                 return function;

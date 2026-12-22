@@ -29,7 +29,7 @@ jobs:
           path: |
             build_ak
             thinlto_cache
-          key: batmanak-obj-arm64-o3-neon-pgouse-v1-stso3-csp2
+          key: batmanak-obj-arm64-o3-neon-pgouse-v1-stso3-csp3
 
       - name: Cache SDL3 & Vulkan Headers
         id: cache-sdl
@@ -151,7 +151,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build_physx
-          key: physx-apex-obj-arm64-o3-neon-wtso-fma-v2-csp2
+          key: physx-apex-obj-arm64-o3-neon-wtso-fma-v2-csp3
 
       - name: Download & Compile PhysX/APEX DLLs (cached after first run)
         if: steps.cache-physx.outputs.cache-hit != 'true'

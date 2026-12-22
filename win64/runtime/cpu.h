@@ -145,29 +145,20 @@ typedef void (*gfn)(CPU *);
 #define RT_FP_LD_ORDER RT_LD_ORDER
 #define RT_FP_ST_ORDER RT_ST_ORDER
 #endif
-#if defined(RT_WRITE_TSO) || defined(RT_ORDER_RELAXED)
-#define RT_LD(T, n) static inline __attribute__((always_inline)) T rd_##n(uint64_t a) { T v; __asm__ volatile("" ::: "memory"); memcpy(&v, (const void *)(uintptr_t)a, sizeof v); return v; }
+struct ak_u8_p  { uint8_t  v; };
+struct ak_u16_p { uint16_t v; } __attribute__((packed));
+struct ak_u32_p { uint32_t v; } __attribute__((packed));
+struct ak_u64_p { uint64_t v; } __attribute__((packed));
+#if defined(RT_WRITE_TSO)
+#define RT_LD(T, n) static inline __attribute__((always_inline)) T rd_##n(uint64_t a) { return ((const volatile struct ak_u##n##_p *)(uintptr_t)a)->v; }
+#define RT_ST(T, n) static inline __attribute__((always_inline)) void wr_##n(uint64_t a, T v) { __asm__ volatile("dmb ishst" ::: "memory"); ((volatile struct ak_u##n##_p *)(uintptr_t)a)->v = v; }
+#elif defined(RT_ORDER_RELAXED)
+#define RT_LD(T, n) static inline __attribute__((always_inline)) T rd_##n(uint64_t a) { return ((const volatile struct ak_u##n##_p *)(uintptr_t)a)->v; }
+#define RT_ST(T, n) static inline __attribute__((always_inline)) void wr_##n(uint64_t a, T v) { ((volatile struct ak_u##n##_p *)(uintptr_t)a)->v = v; }
 #else
-#define RT_LD(T, n)                                                                                                    \
-    static inline __attribute__((always_inline)) T rd_##n(uint64_t a) {                                                \
-        if (__builtin_expect(!(a & (sizeof(T) - 1)), 1))                                                               \
-            return __atomic_load_n((T *)(uintptr_t)a, RT_LD_ORDER);                                                    \
-        T v;                                                                                                           \
-        memcpy(&v, (void *)(uintptr_t)a, sizeof v);                                                                    \
-        __atomic_thread_fence(RT_LD_ORDER);                                                                            \
-        return v;                                                                                                      \
-    }
+#define RT_LD(T, n) static inline __attribute__((always_inline)) T rd_##n(uint64_t a) { if (__builtin_expect(!(a & (sizeof(T) - 1)), 1)) return __atomic_load_n((T *)(uintptr_t)a, RT_LD_ORDER); T v; memcpy(&v, (void *)(uintptr_t)a, sizeof v); __atomic_thread_fence(RT_LD_ORDER); return v; }
+#define RT_ST(T, n) static inline __attribute__((always_inline)) void wr_##n(uint64_t a, T v) { if (__builtin_expect(!(a & (sizeof(T) - 1)), 1)) { __atomic_store_n((T *)(uintptr_t)a, v, RT_ST_ORDER); return; } __atomic_thread_fence(RT_ST_ORDER); memcpy((void *)(uintptr_t)a, &v, sizeof v); }
 #endif
-#define RT_ST(T, n)                                                                                                    \
-    static inline __attribute__((always_inline)) void wr_##n(uint64_t a, T v) {                                        \
-        if (__builtin_expect(!(a & (sizeof(T) - 1)), 1)) {                                                             \
-            __atomic_store_n((T *)(uintptr_t)a, v, RT_ST_ORDER);                                                       \
-            return;                                                                                                    \
-        }                                                                                                              \
-        __atomic_thread_fence(RT_ST_ORDER);                                                                            \
-        memcpy((void *)(uintptr_t)a, &v, sizeof v);                                                                    \
-    }
-// clang-format off
 RT_LD(uint8_t, 8)
 RT_LD(uint16_t, 16)
 RT_LD(uint32_t, 32)
@@ -467,16 +458,26 @@ double sse_round(CPU *c, double v);   // MXCSR rounding (cvtss2si etc.)
 
 // indirect call/jump to a guest or host address: the common case (a 16-byte-aligned function in the exe's
 // .text) is one table load inline at the call site; everything else goes to call_ind_slow in rt.c
-extern void (**rt_fast_tab)(CPU *);
 extern uint64_t rt_fast_lo;
 extern uint64_t rt_fast_n;
-void call_ind_slow(CPU *c, uint64_t target);
+void call_ind_slow(CPU *, uint64_t);
+#define RT_FAST_LO 0x140001000ull
+#define RT_FAST_N  0x195892ull
+extern __attribute__((visibility("hidden"))) void (*rt_fast_tab[RT_FAST_N])(CPU *);
 static inline __attribute__((always_inline)) void call_ind(CPU *c, uint64_t target) {
-    uint64_t offset = target - rt_fast_lo;
-    if (__builtin_expect(!(offset & 15) && (offset >> 4) < rt_fast_n, 1)) {
+    uint64_t offset = target - RT_FAST_LO;
+    if (__builtin_expect(!(offset & 15ull) && (offset >> 4) < RT_FAST_N, 1)) {
         void (*function)(CPU *) = rt_fast_tab[offset >> 4];
         if (__builtin_expect(function != 0, 1)) {
             function(c);
+            return;
+        }
+    }
+    if (__builtin_expect(c->gsbase != 0, 1)) {
+        struct { uint64_t a; void (*f)(CPU *); } *ic =
+            (void *)(uintptr_t)(c->gsbase + 0x1810ull + ((target >> 4) & 7ull) * 16ull);
+        if (__builtin_expect(ic->a == target && ic->f != 0, 1)) {
+            ic->f(c);
             return;
         }
     }
