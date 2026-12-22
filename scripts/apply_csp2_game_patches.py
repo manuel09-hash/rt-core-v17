@@ -101,8 +101,7 @@ if os.path.exists(p205):
     c->rsp += 8ull;
 }"""
     if "F_141104480_orig" not in t and "void F_141104480(CPU *c) {" in t:
-        t = HDR + t
-        t = t.replace("void F_141104480(CPU *c) {", "static void F_141104480_orig(CPU *c) {", 1)
+        t = t.replace("void F_141104480(CPU *c) {", HDR + "static void F_141104480_orig(CPU *c) {", 1)
         nx = t.find(chr(10) + "void F_", t.find("static void F_141104480_orig(CPU *c) {") + 20)
         assert nx > 0
         t = t[:nx] + chr(10) + WRAP_UNCOMP + chr(10) + t[nx:]
