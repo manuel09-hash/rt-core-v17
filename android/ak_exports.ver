@@ -1,10 +1,12 @@
 {
   global:
-    SDL_main;
-    JNI_OnLoad;
-    JNI_OnUnload;
     Java_*;
     I_*;
+    rt_*;
+    game_*;
+    host_*;
+    cocoa_*;
+    sdl_*;
     arkham_*;
     ak_*;
     msvcr100_*;
