@@ -628,6 +628,8 @@ static int call_known_function(CPU *c, uint64_t target) {
         if ((uint32_t)c->rax == 0u && _bc && _blen > 32u && _pp) {
             ak_register_shader_if_rain(rd64(_pp), (const uint8_t *)(uintptr_t)_bc, (size_t)_blen);
         }
+        c->rsp += 8;
+        __atomic_fetch_add(&ak_prof_d3d_t, ak_rd_cnt() - _t0, __ATOMIC_RELAXED);
         return 1;
     }
     if (function->shim == T_ID3D11DeviceContext_DrawIndexed || function->shim == T_ID3D11DeviceContext_Draw || function->shim == T_ID3D11DeviceContext_DrawIndexedInstanced) {

@@ -982,6 +982,8 @@ static void crash(int sig, siginfo_t *info, void *context_arg) {
                (unsigned long long)c->r15);
         rt_backtrace(c);
     }
+    if (rt_log_copy) fflush(rt_log_copy);
+    fflush(stderr);
     signal(sig, SIG_DFL);
 }
 
