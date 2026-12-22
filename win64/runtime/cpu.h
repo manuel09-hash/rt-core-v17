@@ -255,6 +255,15 @@ static inline __attribute__((always_inline)) void wr32(uint64_t a, uint32_t v) {
 static inline __attribute__((always_inline)) void wr64(uint64_t a, uint64_t v) {
     wr_64(a, v);
 }
+/* AK_FUNC_TSO_NT: branchless 1-cycle non-TSO helpers for pure functions */
+static inline __attribute__((always_inline)) uint8_t  rd8_nt(uint64_t a)  { uint8_t  v; memcpy(&v, (void *)(uintptr_t)a, 1); return v; }
+static inline __attribute__((always_inline)) uint16_t rd16_nt(uint64_t a) { uint16_t v; memcpy(&v, (void *)(uintptr_t)a, 2); return v; }
+static inline __attribute__((always_inline)) uint32_t rd32_nt(uint64_t a) { uint32_t v; memcpy(&v, (void *)(uintptr_t)a, 4); return v; }
+static inline __attribute__((always_inline)) uint64_t rd64_nt(uint64_t a) { uint64_t v; memcpy(&v, (void *)(uintptr_t)a, 8); return v; }
+static inline __attribute__((always_inline)) void wr8_nt(uint64_t a, uint8_t v)   { memcpy((void *)(uintptr_t)a, &v, 1); }
+static inline __attribute__((always_inline)) void wr16_nt(uint64_t a, uint16_t v) { memcpy((void *)(uintptr_t)a, &v, 2); }
+static inline __attribute__((always_inline)) void wr32_nt(uint64_t a, uint32_t v) { memcpy((void *)(uintptr_t)a, &v, 4); }
+static inline __attribute__((always_inline)) void wr64_nt(uint64_t a, uint64_t v) { memcpy((void *)(uintptr_t)a, &v, 8); }
 static inline __attribute__((always_inline)) void wrf(uint64_t a, float v) {
     uint32_t u;
     memcpy(&u, &v, 4);
