@@ -36,6 +36,7 @@
 #define COPYFILE_ALL 0
 #define COPYFILE_DATA 0
 #define COPYFILE_STAT 0
+extern void rt_futex_signal_event(uint64_t h);
 static int copyfile(const char *src, const char *dst, void *st, uint32_t fl) {
     (void)st; (void)fl;
     int in = open(src, O_RDONLY); if (in < 0) return -1;
@@ -719,7 +720,6 @@ void I_kernel32_dll_WriteFile(CPU *c) {
 // has no bytes-read output, so on a TRUE return the streamer sees 0 bytes and zero-fills the pages (black textures).
 // So the read is done here at once, but reported as pending; the OVERLAPPED already holds the result.
 #include <sys/uio.h>
-extern void rt_futex_signal_event(uint64_t h);
 static void ak_ra_invalidate_fd(int fd);
 
 void I_kernel32_dll_ReadFileScatter(CPU *c) {

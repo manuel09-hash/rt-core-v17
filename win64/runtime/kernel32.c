@@ -2496,22 +2496,22 @@ static void *ak_topology_governor(void *arg) {
                 snprintf(pbuf, sizeof(pbuf), "/proc/self/task/%d/comm", tid);
                 int fd = open(pbuf, O_RDONLY);
                 if (fd >= 0) { ssize_t r = read(fd, comm, sizeof(comm) - 1); close(fd); if (r > 0 && comm[r-1] == 10) comm[r-1] = 0; }
-                cpu_set_t cs; CPU_ZERO(&cs); int prio = 0;
+                unsigned long cmask = 0; int prio = 0;
                 if (tid == (int)pid) {
-                    CPU_SET(7, &cs); prio = -10; /* GameThread EXCLUSIVE Prime X4 */
+                    cmask = (1ul << 7); prio = -10; /* GameThread EXCLUSIVE Prime X4 */
                 } else if (strstr(comm, "RenderingThread")) {
-                    CPU_SET(6, &cs); prio = -10; g_ak_render_tid = tid;
+                    cmask = (1ul << 6); prio = -10; g_ak_render_tid = tid;
                 } else if (strstr(comm, "dxvk-cs") || strstr(comm, "dxvk-submit") || strstr(comm, "dxvk-queue") || strstr(comm, "dxvk-present") || strstr(comm, "erofg") || strstr(comm, "ZeroFG")) {
-                    CPU_SET(4, &cs); CPU_SET(5, &cs); prio = -8; /* GPU Feeder parallel on Big A720 #4-5 */
+                    cmask = (1ul << 4) | (1ul << 5); prio = -8; /* GPU Feeder parallel on Big A720 #4-5 */
                     if (strstr(comm, "dxvk-cs")) g_ak_dxvk_cs_tid = tid;
                 } else if (strstr(comm, "dxvk-shader") || strstr(comm, "disk$") || strstr(comm, "tu_") || strstr(comm, "AK::") || strstr(comm, "AK ") || strstr(comm, "XAudio") || strstr(comm, "Hydra") || strstr(comm, "ak_ra_bg") || strstr(comm, "SDL")) {
-                    CPU_SET(0, &cs); CPU_SET(1, &cs); CPU_SET(2, &cs); prio = 5;
+                    cmask = (1ul << 0) | (1ul << 1) | (1ul << 2); prio = 5;
                 } else if (tr <= 1 && (strstr(comm, "Turbulence") || strstr(comm, "Apex") || strstr(comm, "APEX"))) {
-                    CPU_SET(1, &cs); CPU_SET(2, &cs); CPU_SET(3, &cs); prio = 2; /* Mobile Physics budget on Low/Potato */
+                    cmask = (1ul << 1) | (1ul << 2) | (1ul << 3); prio = 2; /* Mobile Physics budget on Low/Potato */
                 } else {
-                    CPU_SET(3, &cs); CPU_SET(4, &cs); CPU_SET(5, &cs); prio = -2;
+                    cmask = (1ul << 3) | (1ul << 4) | (1ul << 5); prio = -2;
                 }
-                syscall(__NR_sched_setaffinity, tid, sizeof(cs), &cs);
+                syscall(__NR_sched_setaffinity, tid, sizeof(cmask), &cmask);
                 setpriority(PRIO_PROCESS, tid, prio);
             }
             closedir(d);

@@ -151,7 +151,7 @@ for path in sorted(glob.glob(os.path.join(target_dir, "code_*.c"))):
 print(f"[CSP2] Upgraded F_141131870 + F_140fcfa80 + {pm_cnt} pmaddwd + {ps_cnt} pshufb -> ARM64 NEON! (dry_run={dry_run})")
 
 # --- ARKHAM NATIVE MOBILE ENGINE: UE3 FSceneRenderer + FEventWin ARM64 Overhaul ---
-c006_p = os.path.join(src_dir, 'code_0006.c')
+c006_p = os.path.join(sys.argv[-1], 'code_0006.c')
 if os.path.exists(c006_p):
     t006 = open(c006_p).read()
     i_trig = t006.find('void F_14007c6e0(CPU *c) {')
@@ -182,7 +182,7 @@ if os.path.exists(c006_p):
     open(c006_p, 'w').write(t006)
     print('[UE3-MOBILE] Patched code_0006.c FEventWin::Trigger/Wait (23.9% hotspot)!')
 
-c106_p = os.path.join(src_dir, 'code_0106.c')
+c106_p = os.path.join(sys.argv[-1], 'code_0106.c')
 if os.path.exists(c106_p):
     t106 = open(c106_p).read()
     fn_s = t106.find('void F_140831200(CPU *c) {')
