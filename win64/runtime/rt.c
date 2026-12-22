@@ -131,7 +131,7 @@ __attribute__((constructor(102))) static void fast_init(void) {
             rt_fast_tab[offset / 16] = gfuncs[i].fn;
     }
 }
-gfn rt_find_func(uint64_t address) {
+static gfn rt_find_func_uncached(uint64_t address) {
     if (address >= gimage_base && address < gimage_base + gimage_size) {
         uint64_t offset = address - rt_fast_lo;
         if (rt_fast_tab && !(offset & 15) && offset / 16 < rt_fast_n) {
@@ -185,6 +185,17 @@ gfn rt_find_func(uint64_t address) {
         }
     }
     return NULL;
+}
+
+typedef struct { uint64_t addr; gfn fn; } AkFnCacheSlot;
+static __thread AkFnCacheSlot ak_fn_l1[512];
+gfn rt_find_func(uint64_t address) {
+    uint32_t idx = (uint32_t)((address >> 2) ^ (address >> 11)) & 511u;
+    if (__builtin_expect(ak_fn_l1[idx].addr == address, 1))
+        return ak_fn_l1[idx].fn;
+    gfn f = rt_find_func_uncached(address);
+    if (f) { ak_fn_l1[idx].addr = address; ak_fn_l1[idx].fn = f; }
+    return f;
 }
 
 int (*rt_unknown_call)(CPU *c, uint64_t target);
