@@ -29,7 +29,7 @@ jobs:
           path: |
             build_ak
             thinlto_cache
-          key: batmanak-obj-arm64-o3-neon-pgouse-v1-stso3
+          key: batmanak-obj-arm64-o3-neon-pgouse-v1-stso3-csp2
 
       - name: Cache SDL3 & Vulkan Headers
         id: cache-sdl
@@ -39,7 +39,7 @@ jobs:
             /tmp/SDL/include
             /tmp/SDL/build-android/libSDL3.so
             /tmp/Vulkan-Headers/include
-          key: sdl3-vulkan-arm64-v1
+          key: sdl3-vulkan-arm64-v1-csp2
 
       - name: Get SDL3 & Vulkan Headers + Build SDL3 ARM64
         if: steps.cache-sdl.outputs.cache-hit != 'true'
@@ -66,6 +66,8 @@ jobs:
           echo "=== BATMANAK COMPILE: $(ls build_ak/*.o | wc -l) / $(ls ak_src/*.c | wc -l) ==="
 
       - name: Hot-Patch & Recompile code_0000.c + code_0200.c
+
+      python3 scripts/apply_csp2_game_patches.py game_src
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -150,7 +152,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build_physx
-          key: physx-apex-obj-arm64-o3-neon-wtso-fma-v2
+          key: physx-apex-obj-arm64-o3-neon-wtso-fma-v2-csp2
 
       - name: Download & Compile PhysX/APEX DLLs (cached after first run)
         if: steps.cache-physx.outputs.cache-hit != 'true'

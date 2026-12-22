@@ -11,6 +11,22 @@
 #include <time.h>
 #include <errno.h>
 #include "host/time.h"
+#if defined(__linux__) || defined(__ANDROID__)
+#include <linux/futex.h>
+#include <sys/syscall.h>
+static inline int ak_futex_wait(int *uaddr, int val, const struct timespec *rel_ts) {
+    return (int)syscall(__NR_futex, uaddr, FUTEX_WAIT_PRIVATE, val, rel_ts, NULL, 0);
+}
+static inline int ak_futex_wake(int *uaddr, int n) {
+    return (int)syscall(__NR_futex, uaddr, FUTEX_WAKE_PRIVATE, n, NULL, NULL, 0);
+}
+#endif
+static inline void ak_cpu_yield(void) {
+#ifdef __aarch64__
+    __asm__ volatile("yield" ::: "memory");
+#endif
+}
+
 
 #define ERROR_INVALID_HANDLE 6
 #define ERROR_INVALID_PARAMETER 87
@@ -27,6 +43,27 @@ static pthread_mutex_t handles_mutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t handles_cond = PTHREAD_COND_INITIALIZER;
 #define HANDLE_SLOTS 65536   // handles are multiples of 4 below HANDLE_SLOTS * 4
 static HObj *handle_table[HANDLE_SLOTS];
+static inline HObj *h_get_fast(uint64_t handle) {
+    uint64_t i = handle >> 2;
+    if ((handle & 3) || i == 0 || i >= HANDLE_SLOTS) return NULL;
+    return __atomic_load_n(&handle_table[i], __ATOMIC_ACQUIRE);
+}
+static inline int ak_try_acquire_fast(HObj *obj) {
+    if (obj->type == HT_EVENT) {
+        if (obj->manual) return __atomic_load_n(&obj->state, __ATOMIC_ACQUIRE) != 0;
+        int exp = 1;
+        return __atomic_load_n(&obj->state, __ATOMIC_RELAXED) != 0 &&
+               __atomic_compare_exchange_n(&obj->state, &exp, 0, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED);
+    }
+    if (obj->type == HT_SEMAPHORE) {
+        int64_t c = __atomic_load_n(&obj->count, __ATOMIC_RELAXED);
+        while (c > 0) {
+            if (__atomic_compare_exchange_n(&obj->count, &c, c - 1, 1, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
+                return 1;
+        }
+    }
+    return 0;
+}
 #define SHARD_COUNT 64
 static pthread_mutex_t shard_mu[SHARD_COUNT];
 static pthread_once_t shard_once = PTHREAD_ONCE_INIT;
@@ -43,8 +80,7 @@ uint64_t h_new(HObj *object) {
     object->refs = 1;
     for (int i = 1; i < HANDLE_SLOTS; i++)
         if (!handle_table[i]) {
-            handle_table[i] = object;
-            object->handle = (uint64_t)i * 4;
+            object->handle = (uint64_t)i * 4; __atomic_store_n(&handle_table[i], object, __ATOMIC_RELEASE);
             pthread_mutex_unlock(&handles_mutex);
             return (uint64_t)i * 4;
         }
@@ -69,7 +105,7 @@ static void h_release(uint64_t handle) {
     pthread_mutex_t *sm = h_shard(handle);
     pthread_mutex_lock(sm);
     HObj *object = h_get(handle);
-    if (object && --object->refs == 0) {
+    if (object && __atomic_sub_fetch(&object->refs, 1, __ATOMIC_ACQ_REL) == 0) {
         handle_table[handle / 4] = NULL;
         pthread_mutex_unlock(sm);
         pthread_mutex_unlock(&handles_mutex);
@@ -133,8 +169,7 @@ void I_kernel32_dll_DuplicateHandle(CPU *c) {
     }
     pthread_mutex_lock(&handles_mutex);
     HObj *object = h_get(src);
-    if (object)
-        object->refs++;
+    if (object) __atomic_add_fetch(&object->refs, 1, __ATOMIC_ACQ_REL);
     pthread_mutex_unlock(&handles_mutex);
     if (A3)
         wr64(A3, object ? src : 0);
@@ -144,27 +179,19 @@ void I_kernel32_dll_DuplicateHandle(CPU *c) {
 // ---------------- waiting ----------------
 static int signaled(HObj *object, uint32_t tid) {
     switch (object->type) {
-    case HT_EVENT:
-        return object->state != 0;
-    case HT_SEMAPHORE:
-        return object->count > 0;
-    case HT_MUTEX:
-        return object->owner == 0 || object->owner == tid;
-    case HT_THREAD:
-        return object->state != 0;
-    case HT_TIMER:
-        return object->state != 0;
-    case HT_FILE:
-        return 1;
-    default:
-        return 1;
+    case HT_EVENT: return __atomic_load_n(&object->state, __ATOMIC_ACQUIRE) != 0;
+    case HT_SEMAPHORE: return __atomic_load_n(&object->count, __ATOMIC_ACQUIRE) > 0;
+    case HT_MUTEX: return object->owner == 0 || object->owner == tid;
+    case HT_THREAD: return object->state != 0;
+    case HT_TIMER: return object->state != 0;
+    default: return 1;
     }
 }
 static void acquire(HObj *object, uint32_t tid) {
     if (object->type == HT_EVENT && !object->manual)
-        object->state = 0;
+        __atomic_store_n(&object->state, 0, __ATOMIC_RELEASE);
     else if (object->type == HT_SEMAPHORE)
-        object->count--;
+        __atomic_fetch_sub(&object->count, 1, __ATOMIC_ACQ_REL);
     else if (object->type == HT_MUTEX) {
         object->owner = tid;
         object->recursion++;
@@ -285,7 +312,7 @@ uint32_t h_wait(int count, const uint64_t *handles, int all, uint32_t ms) {
                 nodes[i].cv = cv;
                 nodes[i].next = objs[i]->waiters;
                 objs[i]->waiters = &nodes[i];
-                pthread_mutex_t *sm = h_shard(objs[i]->handle); pthread_mutex_lock(sm); objs[i]->refs++; objs[i]->multi_waiters++; pthread_mutex_unlock(sm);
+                pthread_mutex_t *sm = h_shard(objs[i]->handle); pthread_mutex_lock(sm); __atomic_add_fetch(&objs[i]->refs, 1, __ATOMIC_ACQ_REL); __atomic_add_fetch(&objs[i]->multi_waiters, 1, __ATOMIC_SEQ_CST); pthread_mutex_unlock(sm);
             }
             registered = 1;
             continue;   // re-check once registered
@@ -338,7 +365,7 @@ uint32_t h_wait(int count, const uint64_t *handles, int all, uint32_t ms) {
                     *link = nodes[i].next;
                     break;
                 }
-            pthread_mutex_t *sm = h_shard(object->handle); pthread_mutex_lock(sm); object->multi_waiters--; int zref = (--object->refs == 0); if (zref && object->handle && handle_table[object->handle / 4] == object) handle_table[object->handle / 4] = NULL; pthread_mutex_unlock(sm);
+            pthread_mutex_t *sm = h_shard(object->handle); pthread_mutex_lock(sm); __atomic_sub_fetch(&object->multi_waiters, 1, __ATOMIC_SEQ_CST); int zref = (__atomic_sub_fetch(&object->refs, 1, __ATOMIC_ACQ_REL) == 0); if (zref && object->handle && handle_table[object->handle / 4] == object) handle_table[object->handle / 4] = NULL; pthread_mutex_unlock(sm);
             if (zref) {   // closed while we waited: we held the last reference
                 if (object->handle && handle_table[object->handle / 4] == object)
                     handle_table[object->handle / 4] = NULL;
@@ -364,65 +391,57 @@ uint32_t h_wait(int count, const uint64_t *handles, int all, uint32_t ms) {
     return result;
 }
 static uint32_t h_wait_single_fast(uint64_t handle, uint32_t ms) {
-    if (handle == CURRENT_THREAD_HANDLE || (handle & 3) || handle == 0 || (handle / 4) >= HANDLE_SLOTS)
+    static __thread int s_is_main = -1;
+    if (__builtin_expect(s_is_main < 0, 0)) s_is_main = (getpid() == gettid()) ? 1 : 0;
+    if (__builtin_expect(s_is_main && ms != 0, 0)) return h_wait(1, &handle, 0, ms);
+    HObj *obj = h_get_fast(handle);
+    if (__builtin_expect(!obj || (obj->type != HT_EVENT && obj->type != HT_SEMAPHORE), 0))
         return h_wait(1, &handle, 0, ms);
-    pthread_mutex_t *sm = h_shard(handle);
-    pthread_mutex_lock(sm);
-    HObj *obj = h_get(handle);
-    if (!obj || (obj->type != HT_EVENT && obj->type != HT_SEMAPHORE) || obj->multi_waiters > 0) {
-        pthread_mutex_unlock(sm);
-        return h_wait(1, &handle, 0, ms);
+    if (ak_try_acquire_fast(obj)) return WAIT_OBJECT_0;
+    if (ms == 0) return WAIT_TIMEOUT;
+    for (int sp = 0; sp < 48; sp++) {
+        ak_cpu_yield();
+        if (ak_try_acquire_fast(obj)) return WAIT_OBJECT_0;
     }
-    if (obj->type == HT_EVENT && obj->state) {
-        if (!obj->manual) obj->state = 0;
-        pthread_mutex_unlock(sm);
-        return WAIT_OBJECT_0;
+    struct timespec mono_end;
+    if (ms != INFINITE) {
+        clock_gettime(CLOCK_MONOTONIC, &mono_end);
+        mono_end.tv_sec += ms / 1000;
+        mono_end.tv_nsec += (long)(ms % 1000) * 1000000L;
+        if (mono_end.tv_nsec >= 1000000000L) { mono_end.tv_sec++; mono_end.tv_nsec -= 1000000000L; }
     }
-    if (obj->type == HT_SEMAPHORE && obj->count > 0) {
-        obj->count--;
-        pthread_mutex_unlock(sm);
-        return WAIT_OBJECT_0;
-    }
-    if (ms == 0) {
-        pthread_mutex_unlock(sm);
-        return WAIT_TIMEOUT;
-    }
-    struct timespec until;
-    if (ms != INFINITE) deadline(&until, ms);
-    obj->refs++;
-    obj->obj_waiters++;
+    __atomic_add_fetch(&obj->refs, 1, __ATOMIC_ACQ_REL);
+    __atomic_add_fetch(&obj->obj_waiters, 1, __ATOMIC_SEQ_CST);
     uint32_t res = WAIT_TIMEOUT;
     for (;;) {
-        if (obj->type == HT_EVENT && obj->state) {
-            if (!obj->manual) obj->state = 0;
-            res = WAIT_OBJECT_0;
-            break;
+        if (ak_try_acquire_fast(obj)) { res = WAIT_OBJECT_0; break; }
+        struct timespec rel, *rel_p = NULL;
+        if (ms != INFINITE) {
+            struct timespec now;
+            clock_gettime(CLOCK_MONOTONIC, &now);
+            int64_t ns = (int64_t)(mono_end.tv_sec - now.tv_sec) * 1000000000LL + (mono_end.tv_nsec - now.tv_nsec);
+            if (ns <= 0) {
+                if (ak_try_acquire_fast(obj)) res = WAIT_OBJECT_0;
+                break;
+            }
+            rel.tv_sec = (time_t)(ns / 1000000000LL);
+            rel.tv_nsec = (long)(ns % 1000000000LL);
+            rel_p = &rel;
         }
-        if (obj->type == HT_SEMAPHORE && obj->count > 0) {
-            obj->count--;
-            res = WAIT_OBJECT_0;
-            break;
-        }
-        if (ms == INFINITE) {
-            pthread_cond_wait(&obj->obj_cv, sm);
-        } else if (pthread_cond_timedwait(&obj->obj_cv, sm, &until) == ETIMEDOUT) {
-            if (obj->type == HT_EVENT && obj->state) { if (!obj->manual) obj->state = 0; res = WAIT_OBJECT_0; }
-            else if (obj->type == HT_SEMAPHORE && obj->count > 0) { obj->count--; res = WAIT_OBJECT_0; }
-            break;
-        }
+        int *fword = (obj->type == HT_EVENT) ? &obj->state : (int *)&obj->count;
+        if (__atomic_load_n(fword, __ATOMIC_RELAXED) == 0)
+            ak_futex_wait(fword, 0, rel_p);
     }
-    obj->obj_waiters--;
-    HObj *free_me = NULL;
-    if (--obj->refs == 0) {
-        if (obj->handle && handle_table[obj->handle / 4] == obj) handle_table[obj->handle / 4] = NULL;
-        free_me = obj;
-    }
-    pthread_mutex_unlock(sm);
-    if (free_me) {
-        if (free_me->close) free_me->close(free_me);
-        pthread_cond_destroy(&free_me->obj_cv);
-        free(free_me->name);
-        free(free_me);
+    __atomic_sub_fetch(&obj->obj_waiters, 1, __ATOMIC_SEQ_CST);
+    if (__atomic_sub_fetch(&obj->refs, 1, __ATOMIC_ACQ_REL) == 0) {
+        pthread_mutex_lock(&handles_mutex);
+        if (obj->handle && handle_table[obj->handle / 4] == obj)
+            __atomic_store_n(&handle_table[obj->handle / 4], NULL, __ATOMIC_RELEASE);
+        pthread_mutex_unlock(&handles_mutex);
+        if (obj->close) obj->close(obj);
+        pthread_cond_destroy(&obj->obj_cv);
+        free(obj->name);
+        free(obj);
     }
     return res;
 }
@@ -430,8 +449,7 @@ void I_kernel32_dll_WaitForSingleObject(CPU *c) {
     RET(h_wait_single_fast(A0, (uint32_t)A1));
 }
 void I_kernel32_dll_WaitForSingleObjectEx(CPU *c) {
-    uint64_t handle = A0;
-    RET(h_wait(1, &handle, 0, (uint32_t)A1));
+    RET(h_wait_single_fast(A0, (uint32_t)A1));
 }
 void I_kernel32_dll_WaitForMultipleObjects(CPU *c) {
     uint32_t count = (uint32_t)A0;
@@ -464,40 +482,31 @@ void I_kernel32_dll_CreateEventExW(CPU *c) {
 }
 void I_kernel32_dll_SetEvent(CPU *c) {
     uint64_t h = A0;
-    pthread_mutex_t *sm = h_shard(h);
-    pthread_mutex_lock(sm);
-    HObj *object = h_get(h);
-    if (object && object->type == HT_EVENT && object->multi_waiters == 0) {
-        object->state = 1;
-        if (object->obj_waiters > 0) {
-            if (object->manual) pthread_cond_broadcast(&object->obj_cv);
-            else pthread_cond_signal(&object->obj_cv);
-        }
-        pthread_mutex_unlock(sm);
+    HObj *obj = h_get_fast(h);
+    if (__builtin_expect(!obj || obj->type != HT_EVENT, 0)) {
+        RET(0);
+        return;
+    }
+    __atomic_store_n(&obj->state, 1, __ATOMIC_SEQ_CST);
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    if (__builtin_expect(__atomic_load_n(&obj->obj_waiters, __ATOMIC_RELAXED) > 0, 0))
+        ak_futex_wake(&obj->state, obj->manual ? 0x7fffffff : 1);
+    if (__builtin_expect(__atomic_load_n(&obj->multi_waiters, __ATOMIC_RELAXED) > 0, 0)) {
+        pthread_mutex_lock(&handles_mutex);
+        HObj *re = h_get(h);
+        if (re) h_wake(re);
+        pthread_mutex_unlock(&handles_mutex);
+    }
+    RET(1);
+}
+void I_kernel32_dll_ResetEvent(CPU *c) {
+    HObj *obj = h_get_fast(A0);
+    if (__builtin_expect(obj && obj->type == HT_EVENT, 1)) {
+        __atomic_store_n(&obj->state, 0, __ATOMIC_SEQ_CST);
         RET(1);
         return;
     }
-    pthread_mutex_unlock(sm);
-    pthread_mutex_lock(&handles_mutex);
-    pthread_mutex_lock(sm);
-    object = h_get(h);
-    if (object) {
-        object->state = 1;
-        if (object->obj_waiters > 0) pthread_cond_broadcast(&object->obj_cv);
-        h_wake(object);
-    }
-    pthread_mutex_unlock(sm);
-    pthread_mutex_unlock(&handles_mutex);
-    RET(object != NULL);
-}
-void I_kernel32_dll_ResetEvent(CPU *c) {
-    uint64_t h = A0;
-    pthread_mutex_t *sm = h_shard(h);
-    pthread_mutex_lock(sm);
-    HObj *object = h_get(h);
-    if (object) object->state = 0;
-    pthread_mutex_unlock(sm);
-    RET(object != NULL);
+    RET(0);
 }
 void I_kernel32_dll_PulseEvent(CPU *c) {
     I_kernel32_dll_SetEvent(c);
@@ -542,35 +551,29 @@ void I_kernel32_dll_CreateSemaphoreExW(CPU *c) {
 void I_kernel32_dll_ReleaseSemaphore(CPU *c) {
     uint64_t h = A0;
     int32_t add = (int32_t)A1;
-    pthread_mutex_t *sm = h_shard(h);
-    pthread_mutex_lock(sm);
-    HObj *object = h_get(h);
-    if (object && object->type == HT_SEMAPHORE && object->multi_waiters == 0) {
-        if (A2) wr32(A2, (uint32_t)object->count);
-        object->count += add;
-        if (object->max && object->count > object->max) object->count = object->max;
-        if (object->obj_waiters > 0) {
-            if (add >= object->obj_waiters) pthread_cond_broadcast(&object->obj_cv);
-            else for (int32_t k = 0; k < add; k++) pthread_cond_signal(&object->obj_cv);
-        }
-        pthread_mutex_unlock(sm);
-        RET(1);
+    HObj *obj = h_get_fast(h);
+    if (__builtin_expect(!obj || obj->type != HT_SEMAPHORE || add <= 0, 0)) {
+        RET(0);
         return;
     }
-    pthread_mutex_unlock(sm);
-    pthread_mutex_lock(&handles_mutex);
-    pthread_mutex_lock(sm);
-    object = h_get(h);
-    if (object) {
-        if (A2) wr32(A2, (uint32_t)object->count);
-        object->count += add;
-        if (object->max && object->count > object->max) object->count = object->max;
-        if (object->obj_waiters > 0) pthread_cond_broadcast(&object->obj_cv);
-        wake_n(object, add);
+    int64_t old = __atomic_load_n(&obj->count, __ATOMIC_RELAXED);
+    for (;;) {
+        int64_t next = old + add;
+        if (obj->max && next > obj->max) next = obj->max;
+        if (__atomic_compare_exchange_n(&obj->count, &old, next, 1, __ATOMIC_SEQ_CST, __ATOMIC_RELAXED))
+            break;
     }
-    pthread_mutex_unlock(sm);
-    pthread_mutex_unlock(&handles_mutex);
-    RET(object != NULL);
+    if (A2) wr32(A2, (uint32_t)old);
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    if (__builtin_expect(__atomic_load_n(&obj->obj_waiters, __ATOMIC_RELAXED) > 0, 0))
+        ak_futex_wake((int *)&obj->count, add);
+    if (__builtin_expect(__atomic_load_n(&obj->multi_waiters, __ATOMIC_RELAXED) > 0, 0)) {
+        pthread_mutex_lock(&handles_mutex);
+        HObj *re = h_get(h);
+        if (re) wake_n(re, add);
+        pthread_mutex_unlock(&handles_mutex);
+    }
+    RET(1);
 }
 
 // ---------------- SRW locks / condition variables / init-once (guest structs hold host pointers) ----------------

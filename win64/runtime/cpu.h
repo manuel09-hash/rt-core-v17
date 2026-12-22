@@ -2,6 +2,9 @@
 // Guest memory is identity-mapped: a guest address is a host address.
 #pragma once
 #include <stdint.h>
+#ifdef __aarch64__
+#include <arm_neon.h>
+#endif
 #include <string.h>
 #include <math.h>
 
@@ -142,6 +145,9 @@ typedef void (*gfn)(CPU *);
 #define RT_FP_LD_ORDER RT_LD_ORDER
 #define RT_FP_ST_ORDER RT_ST_ORDER
 #endif
+#if defined(RT_WRITE_TSO) || defined(RT_ORDER_RELAXED)
+#define RT_LD(T, n) static inline __attribute__((always_inline)) T rd_##n(uint64_t a) { T v; __asm__ volatile("" ::: "memory"); memcpy(&v, (const void *)(uintptr_t)a, sizeof v); return v; }
+#else
 #define RT_LD(T, n)                                                                                                    \
     static inline __attribute__((always_inline)) T rd_##n(uint64_t a) {                                                \
         if (__builtin_expect(!(a & (sizeof(T) - 1)), 1))                                                               \
@@ -151,6 +157,7 @@ typedef void (*gfn)(CPU *);
         __atomic_thread_fence(RT_LD_ORDER);                                                                            \
         return v;                                                                                                      \
     }
+#endif
 #define RT_ST(T, n)                                                                                                    \
     static inline __attribute__((always_inline)) void wr_##n(uint64_t a, T v) {                                        \
         if (__builtin_expect(!(a & (sizeof(T) - 1)), 1)) {                                                             \

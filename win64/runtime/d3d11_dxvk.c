@@ -492,6 +492,7 @@ typedef struct {
 
 static AkCtxCache g_ak_ctx_fallback[4];
 static __thread uint32_t g_ak_query_spins = 0;
+static __thread void *g_ak_last_query = NULL;
 
 static inline AkCtxCache *ak_get_bank(CPU *c) {
     if (__builtin_expect(c && c->gsbase != 0, 1)) {
@@ -629,22 +630,6 @@ static int call_known_function(CPU *c, uint64_t target) {
             cc->vp_valid = 0;
         }
         function->shim(c, target);
-    } else if (function->shim == T_ID3D11DeviceContext_OMSetRenderTargets) {
-        void *ctx = (void *)(uintptr_t)c->rcx;
-        uint32_t n = (uint32_t)c->rdx;
-        void **rtvs = (void **)(uintptr_t)c->r8;
-        void *dsv = (void *)(uintptr_t)c->r9;
-        AkCtxCache *cc = ak_get_cache_c(c, ctx);
-        if (n <= 8 && (n == 0 || rtvs)) {
-            if (cc->rt_valid && cc->rt_n == n && cc->dsv == dsv &&
-                (n == 0 || memcmp(cc->rtv, rtvs, n * sizeof(void *)) == 0)) return 1;
-            cc->rt_n = n; cc->dsv = dsv;
-            if (n) memcpy(cc->rtv, rtvs, n * sizeof(void *));
-            cc->rt_valid = 1;
-        } else {
-            cc->rt_valid = 0;
-        }
-        function->shim(c, target);
     } else if (function->shim == T_ID3D11DeviceContext_IASetInputLayout) {
         AkCtxCache *cc = ak_get_cache_c(c, (void *)(uintptr_t)c->rcx);
         void *il = (void *)(uintptr_t)c->rdx;
@@ -740,12 +725,15 @@ static int call_known_function(CPU *c, uint64_t target) {
         function->shim(c, target);
     } else if (function->shim == T_ID3D11DeviceContext_GetData) {
         __atomic_fetch_add(&ak_prof_gds, 1, __ATOMIC_RELAXED);
+        void *qptr = (void *)(uintptr_t)c->rdx;
+        uint32_t qflags = (uint32_t)c->r9;
         function->shim(c, target);
-        if ((uint32_t)c->rax == 1u) {
+        if ((uint32_t)c->rax == 1u && !(qflags & 1u) && qptr == g_ak_last_query) {
             g_ak_query_spins++;
-            if (g_ak_query_spins > 16) usleep(50);
-            else if (g_ak_query_spins > 2) sched_yield();
+            if (g_ak_query_spins > 32) usleep(25);
+            else if (g_ak_query_spins > 8) sched_yield();
         } else {
+            g_ak_last_query = ((uint32_t)c->rax == 1u) ? qptr : NULL;
             g_ak_query_spins = 0;
         }
         __atomic_fetch_add(&ak_prof_gd_t, ak_rd_cnt() - _t0, __ATOMIC_RELAXED);
@@ -754,6 +742,8 @@ static int call_known_function(CPU *c, uint64_t target) {
         function->shim(c, target);
         if (c->rax == 1 && self && qx_on_release_one(self))
             c->rax = 0;
+        if (c->rax == 0)
+            ak_inval_cache_c(c, NULL);
     } else if (function->qx_kind == 2) {
         const D3D11_BUFFER_DESC *bdesc = (const D3D11_BUFFER_DESC *)(uintptr_t)c->rdx;
         const void *init_data = (const void *)(uintptr_t)c->r8;
