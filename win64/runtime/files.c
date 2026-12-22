@@ -419,9 +419,9 @@ static char *stat_path(const char *win, struct stat *st) {
 }
 
 // ---------------- file handles ----------------
+static void ak_ra_invalidate_fd(int fd);
 static void file_close(HObj *file) {
-    if (file->fd > 2)
-        close(file->fd);
+    if (file->fd > 2) { ak_ra_invalidate_fd(file->fd); close(file->fd); }
     if ((file->fflags & FLAG_DELETE_ON_CLOSE) && file->name)
         unlink(file->name);
 }
@@ -511,6 +511,7 @@ static void create_file(CPU *c, int wide) {
         goto fail;
     }
     HObj *file = h_alloc(HT_FILE);
+    ak_ra_invalidate_fd(fd);
     file->fd = fd;
     file->fflags = flags;
     file->name = host;

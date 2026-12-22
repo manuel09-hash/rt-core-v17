@@ -1223,7 +1223,9 @@ void I_kernel32_dll_MultiByteToWideChar(CPU *c) {
         wide_length += nul_count;
     }
     if (dst_length) {
+        size_t alloc_w = w16len(wide) + 1;
         size_t copied = wide_length < (size_t)dst_length ? wide_length : (size_t)dst_length;
+        if (copied > alloc_w) { memset(PTR(dst), 0, copied * 2); copied = alloc_w; }
         memcpy(PTR(dst), wide, copied * 2);
     }
     free(terminated);
