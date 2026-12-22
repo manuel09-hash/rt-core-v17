@@ -29,7 +29,7 @@ jobs:
           path: |
             build_ak
             thinlto_cache
-          key: batmanak-obj-arm64-o3-neon-pgouse-v1-ftso4
+          key: batmanak-obj-arm64-o3-neon-pgouse-v1-stso3
 
       - name: Cache SDL3 & Vulkan Headers
         id: cache-sdl
@@ -62,8 +62,7 @@ jobs:
           NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
           CC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang"
           export CC
-          python3 scripts/func_tso_pass.py ak_src
-          find ak_src -name '*.c' | sort | xargs -P $(nproc) -I{} bash -c 'f="$1"; out="build_ak/$(basename "$f" .c).o"; "$CC" -O3 -fvectorize -fslp-vectorize -fno-trapping-math -fno-math-errno -ffp-contract=fast -flto=thin -march=armv8.4-a+lse+rcpc -mtune=cortex-a720 -fprofile-instr-use=/tmp/ak.profdata -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -fPIC -c -DHOST_SDL3 -D__ANDROID__ -DRT_RELAX_FP -DRT_WRITE_TSO -fno-strict-aliasing -fwrapv -Wno-everything -Iwin64/runtime -I. -Iak_src "$f" -o "$out"' _ {}
+          find ak_src -name '*.c' | sort | xargs -P $(nproc) -I{} bash -c 'f="$1"; out="build_ak/$(basename "$f" .c).o"; if grep -qE "__atomic_|cmpxchg|xchg|mfence|sfence|lfence|_mm_pause|sched_yield|WaitForSingleObject|WaitForMultipleObjects|SetEvent|ResetEvent|ReleaseSemaphore|CriticalSection|SRWLock|ConditionVariable|Interlocked|CreateThread|_beginthreadex|SwitchToThread|Sleep[(]" "$f"; then tso="-DRT_WRITE_TSO"; else tso="-DRT_TSO=0"; fi; "$CC" -O3 -fvectorize -fslp-vectorize -fno-trapping-math -fno-math-errno -ffp-contract=fast -flto=thin -march=armv8.4-a+lse+rcpc -mtune=cortex-a720 -fprofile-instr-use=/tmp/ak.profdata -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -fPIC -c -DHOST_SDL3 -D__ANDROID__ -DRT_RELAX_FP $tso -fno-strict-aliasing -fwrapv -Wno-everything -Iwin64/runtime -I. -Iak_src "$f" -o "$out"' _ {}
           echo "=== BATMANAK COMPILE: $(ls build_ak/*.o | wc -l) / $(ls ak_src/*.c | wc -l) ==="
 
       - name: Hot-Patch & Recompile code_0000.c + code_0200.c
