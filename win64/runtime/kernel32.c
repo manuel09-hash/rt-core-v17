@@ -2197,6 +2197,7 @@ static void verify_version(CPU *c, uint32_t service_pack_offset) {
 // shared within the process; a second create of a name returns the same object with ERROR_ALREADY_EXISTS.
 #include "handles.h"
 #include <sys/stat.h>
+#include <fcntl.h>
 #include <sys/mman.h>
 typedef struct {
     void *mem;
