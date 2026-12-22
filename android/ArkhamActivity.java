@@ -1092,7 +1092,7 @@ public class ArkhamActivity extends SDLActivity {
             selectTab(1);
         }
 
-        int engineTier = getIntent().getIntExtra("ARKHAM_TIER", 2);
+        int engineTier = 2; { try { String _t = System.getenv("ARKHAM_TIER"); if (_t != null) engineTier = Integer.parseInt(_t.trim()); } catch (Exception ignored) {} }
         void buildPerfTab() {
             addTitle("WAYNETECH PERFORMANCE", "Normal & Flagship Upscalers, AA, ZeroFG & NPU");
 
