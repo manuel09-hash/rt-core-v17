@@ -761,7 +761,6 @@ static int call_known_function(CPU *c, uint64_t target) {
         __atomic_fetch_add(&ak_prof_gds, 1, __ATOMIC_RELAXED);
         void *qptr = (void *)(uintptr_t)c->rdx;
         uint32_t orig_fl = (uint32_t)c->r9;
-        if (qptr != g_ak_last_query || g_ak_query_spins != 4u) c->r9 = orig_fl | 1u; /* DONOTFLUSH: protect Adreno TBDR renderpass! */
         function->shim(c, target);
         c->r9 = orig_fl;
         if ((uint32_t)c->rax == 1u && qptr == g_ak_last_query) {
