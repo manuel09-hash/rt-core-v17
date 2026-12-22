@@ -1,5 +1,6 @@
 {
   global:
+    main;
     Java_*;
     I_*;
     rt_*;

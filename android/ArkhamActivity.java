@@ -1000,6 +1000,16 @@ public class ArkhamActivity extends SDLActivity {
             head.addView(rv);
             box.addView(head);
             SeekBar sb = new SeekBar(act);
+            float d = act.getResources().getDisplayMetrics().density;
+            sb.setProgressTintList(android.content.res.ColorStateList.valueOf(0xFFFFC83D));
+            sb.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFF1E293B));
+            android.graphics.drawable.GradientDrawable th = new android.graphics.drawable.GradientDrawable();
+            th.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+            th.setSize((int)(16 * d), (int)(16 * d));
+            th.setColor(0xFFFFD54F);
+            th.setStroke((int)(2 * d), 0xFFFF9F00);
+            sb.setThumb(th);
+            sb.setSplitTrack(false);
             sb.setMax(200);
             sb.setProgress(Math.max(0, Math.min(200, (int)((val - min) / (max - min) * 200f))));
             sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
