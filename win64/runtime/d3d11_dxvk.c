@@ -507,6 +507,7 @@ typedef struct {
 extern int ak_engine_live_tier(void);
 extern int ak_engine_shadows_tier(void);
 extern int ak_engine_rain_enabled(void);
+extern volatile uint32_t g_ak_boot_presented;
 extern void ak_engine_poll_cfg(void);
 static uint64_t g_ak_rain_shaders[256];
 static uint32_t g_ak_rain_shader_cnt = 0;
@@ -637,14 +638,14 @@ static int call_known_function(CPU *c, uint64_t target) {
         ++g_ak_frame_draws;
         if (__builtin_expect(!ak_engine_rain_enabled(), 0)) {
             AkRainCtx *_rc = ak_get_rain_ctx(c->rcx);
-            if (_rc->rain_ps || _rc->rain_vs) return 1;
+            if (_rc->rain_ps || _rc->rain_vs) { c->rsp += 8; return 1; }
         }
         { int _st = ak_engine_shadows_tier();
           if (_st < 4 && g_ak_in_shadow_pass) {
-              if (_st <= 1) return 1;
+              if (_st <= 1) { c->rsp += 8; return 1; }
               uint32_t _ic = (uint32_t)c->rdx;
-              if (_st == 2 && _ic < 240u) return 1;
-              if (_st == 3 && _ic < 90u) return 1;
+              if (_st == 2 && _ic < 240u) { c->rsp += 8; return 1; }
+              if (_st == 3 && _ic < 90u) { c->rsp += 8; return 1; }
           }
         }
         function->shim(c, target);
@@ -653,6 +654,7 @@ static int call_known_function(CPU *c, uint64_t target) {
         function->shim(c, target);
         __atomic_fetch_add(&ak_prof_map_t, ak_rd_cnt() - _t0, __ATOMIC_RELAXED);
     } else if (function->shim == T_IDXGISwapChain_Present) {
+        { static uint32_t _ak_pf = 0; if (++_ak_pf > 10u) g_ak_boot_presented = 1u; }
         ak_prof_si = (uint32_t)c->rdx;
         function->shim(c, target);
         uint64_t _now = ak_rd_cnt();

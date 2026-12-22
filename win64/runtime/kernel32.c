@@ -2461,7 +2461,10 @@ typedef struct {
 volatile AkEngineCfg g_ak_ecfg = { 1, 2, 2, 1, 1, 1, 1, 1, 1, 0, 1, 0 };
 static float g_ak_orig_dist_scale = 0.0f;
 
+volatile uint32_t g_ak_boot_presented = 0;
+static uint32_t g_ak_ram_synced_once = 0;
 void ak_engine_apply_ue3_ram(void) {
+    if (!g_ak_boot_presented) return;
     float cur_d = *(volatile float *)(uintptr_t)0x1431917fcull;
     if (cur_d <= 0.05f || cur_d > 100.0f) return;
     if (__builtin_expect(g_ak_orig_dist_scale <= 0.05f, 0)) g_ak_orig_dist_scale = cur_d;

@@ -49,6 +49,7 @@ void rt_log(const char *fmt, ...) {
         va_start(ap, fmt);
         vfprintf(rt_log_copy, fmt, ap);
         va_end(ap);
+        fflush(rt_log_copy);
     }
 }
 
