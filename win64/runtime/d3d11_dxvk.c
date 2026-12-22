@@ -415,6 +415,7 @@ static void T_IDXGISwapChain_Present(CPU *c, uint64_t target);
 #include <unistd.h>
 static void T_ID3D11DeviceContext_ClearState(CPU *c, uint64_t target);
 static void T_ID3D11DeviceContext_FinishCommandList(CPU *c, uint64_t target);
+static void T_ID3D11DeviceContext_DrawIndexedInstanced(CPU *c, uint64_t target);
 static void T_ID3D11DeviceContext_GetData(CPU *c, uint64_t target);
 static void T_ID3D11DeviceContext_Map(CPU *c, uint64_t target);
 #include <sys/syscall.h>
