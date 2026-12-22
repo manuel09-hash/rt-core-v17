@@ -9,7 +9,7 @@ SYNC_PAT = re.compile(
 # Convert rd/wr unless address is a literal static global (0x14...)
 MEM_PAT = re.compile(r'\b(rd|wr)(8|16|32|64)\((?!\(?uint64_t\)?\s*\(?\s*0x14|0x14)')
 
-src_dir = sys.argv <inline-citation-chip>1</inline-citation-chip> if len(sys.argv) > 1 else "ak_src"
+src_dir = sys.argv[-1] if len(sys.argv) > 1 else "ak_src"
 sep = chr(10) + "void F_"
 total = pure = converted = 0
 
