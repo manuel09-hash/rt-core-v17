@@ -194,19 +194,19 @@ void I_kernel32_dll_TlsFree(CPU *c) {
 }
 void I_kernel32_dll_TlsGetValue(CPU *c) {
     uint32_t slot = (uint32_t)A0;
-    set_last_error(0);
-    if (slot < TEB_TLS_SLOT_COUNT) {
-        RET(rd64(c->gsbase + TEB_TLSSLOTS + 8 * slot));
+*P32(c->gsbase + TEB_LASTERROR) = 0;
+    if (__builtin_expect(slot < TEB_TLS_SLOT_COUNT, 1)) {
+        RET(*P64(c->gsbase + TEB_TLSSLOTS + 8 * slot));
         return;
     }
-    uint64_t expansion = rd64(c->gsbase + TEB_TLSEXPANSION);
+    uint64_t expansion = *P64(c->gsbase + TEB_TLSEXPANSION);
     int in_expansion = slot < TEB_TLS_SLOT_COUNT + TLS_EXPANSION;
-    RET(expansion && in_expansion ? rd64(expansion + 8 * (slot - TEB_TLS_SLOT_COUNT)) : 0);
+    RET(expansion && in_expansion ? *P64(expansion + 8 * (slot - TEB_TLS_SLOT_COUNT)) : 0);
 }
 void I_kernel32_dll_TlsSetValue(CPU *c) {
     uint32_t slot = (uint32_t)A0;
-    if (slot < TEB_TLS_SLOT_COUNT) {
-        wr64(c->gsbase + TEB_TLSSLOTS + 8 * slot, A1);
+    if (__builtin_expect(slot < TEB_TLS_SLOT_COUNT, 1)) {
+        *P64(c->gsbase + TEB_TLSSLOTS + 8 * slot) = A1;
         RET(1);
         return;
     }

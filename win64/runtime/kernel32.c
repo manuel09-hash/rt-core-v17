@@ -304,16 +304,24 @@ static void sleep_ms(uint32_t ms) {
     }
 }
 void I_kernel32_dll_Sleep(CPU *c) {
+    uint32_t *st = c->gsbase ? P32(c->gsbase + 0x1910) : NULL;
 #ifdef __ANDROID__
-    static __thread int s_slack = 0;
-    if (!s_slack) { s_slack = 1; prctl(PR_SET_TIMERSLACK, 1, 0, 0, 0); }
+    if (st && !(*st & 1u)) { *st |= 1u; prctl(PR_SET_TIMERSLACK, 1, 0, 0, 0); }
 #endif
     uint32_t ms = (uint32_t)A0;
     long_sleep_note(c, ms);
-    if (ms)
+    if (ms) {
+        if (st) *st &= 1u;
         sleep_ms(ms);
-    else
+    } else {
+        __asm__ volatile("yield" ::: "memory");
+        if (st) {
+            uint32_t streak = (*st >> 2) + 1u;
+            if (streak >= 6u) { *st = (*st & 1u); usleep(35); return; }
+            *st = (*st & 1u) | (streak << 2);
+        }
         sched_yield();
+    }
 }
 void I_kernel32_dll_SleepEx(CPU *c) {
     uint32_t ms = (uint32_t)A0;

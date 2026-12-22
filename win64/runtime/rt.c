@@ -201,12 +201,22 @@ gfn rt_find_func(uint64_t address) {
 int (*rt_unknown_call)(CPU *c, uint64_t target);
 void call_ind_slow(CPU *c, uint64_t target) {
     if (target >= HOSTFN_BASE && target < HOSTFN_BASE + 16ull * host_function_count) {
-        // native function: cdecl-like, the caller's return address is still on the guest stack
         host_functions[(target - HOSTFN_BASE) / 16].fn(c);
         c->rsp += 8;
         return;
     }
-    gfn function = rt_find_func(target);
+    if (__builtin_expect(c->gsbase != 0, 1)) {
+        AkFnCacheSlot **pp = (AkFnCacheSlot **)PTR(c->gsbase + 0x1900);
+        AkFnCacheSlot *l1 = *pp;
+        if (__builtin_expect(!l1, 0)) { l1 = (AkFnCacheSlot *)calloc(512, sizeof(AkFnCacheSlot)); *pp = l1; }
+        if (l1) {
+            uint32_t idx = (uint32_t)((target >> 2) ^ (target >> 11)) & 511u;
+            if (__builtin_expect(l1[idx].addr == target, 1)) { l1[idx].fn(c); return; }
+            gfn f = rt_find_func_uncached(target);
+            if (f) { l1[idx].addr = target; l1[idx].fn = f; f(c); return; }
+        }
+    }
+    gfn function = rt_find_func_uncached(target);
     if (function) {
         function(c);
         return;
