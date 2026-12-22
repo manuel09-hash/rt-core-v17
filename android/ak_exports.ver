@@ -1,0 +1,13 @@
+{
+  global:
+    SDL_main;
+    JNI_OnLoad;
+    JNI_OnUnload;
+    Java_*;
+    I_*;
+    arkham_*;
+    ak_*;
+    msvcr100_*;
+  local:
+*;
+};
