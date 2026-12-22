@@ -36,7 +36,6 @@
 #define COPYFILE_ALL 0
 #define COPYFILE_DATA 0
 #define COPYFILE_STAT 0
-extern void rt_futex_signal_event(uint64_t h);
 static int copyfile(const char *src, const char *dst, void *st, uint32_t fl) {
     (void)st; (void)fl;
     int in = open(src, O_RDONLY); if (in < 0) return -1;
@@ -208,19 +207,6 @@ static void ci_resolve(char *path, size_t root_length) {
     if (!lstat(path, &info))
         return;
     size_t slash = root_length;
-    if (lstat(path, &info) == 0) return;
-    { static pthread_mutex_t s_pc_mu = PTHREAD_MUTEX_INITIALIZER;
-      static struct { uint64_t h; char k[256]; char v[256]; } s_pc[512];
-      size_t plen = strlen(path);
-      if (plen < 255) {
-          uint64_t h = 14695981039346656037ull;
-          for (size_t i = 0; i < plen; i++) h = (h ^ (uint8_t)path[i]) * 1099511628211ull;
-          uint32_t idx = (uint32_t)(h & 511u);
-          pthread_mutex_lock(&s_pc_mu);
-          if (s_pc[idx].h == h && strcmp(s_pc[idx].k, path) == 0) { memcpy(path, s_pc[idx].v, plen + 1); pthread_mutex_unlock(&s_pc_mu); return; }
-          pthread_mutex_unlock(&s_pc_mu);
-      }
-    }
     while (path[slash]) {   // path[slash] == '/'
         size_t start = slash + 1;
         size_t end = start;
@@ -419,9 +405,9 @@ static char *stat_path(const char *win, struct stat *st) {
 }
 
 // ---------------- file handles ----------------
-static void ak_ra_invalidate_fd(int fd);
 static void file_close(HObj *file) {
-    if (file->fd > 2) { ak_ra_invalidate_fd(file->fd); close(file->fd); }
+    if (file->fd > 2)
+        close(file->fd);
     if ((file->fflags & FLAG_DELETE_ON_CLOSE) && file->name)
         unlink(file->name);
 }
@@ -511,7 +497,6 @@ static void create_file(CPU *c, int wide) {
         goto fail;
     }
     HObj *file = h_alloc(HT_FILE);
-    ak_ra_invalidate_fd(fd);
     file->fd = fd;
     file->fflags = flags;
     file->name = host;
@@ -533,102 +518,6 @@ void I_kernel32_dll_CreateFileW(CPU *c) {
 }
 
 // full transfer (regular files); one call for terminals/pipes. offset < 0: use the file position.
-#define AK_RA_BLK    (512u * 1024u)
-#define AK_RA_MASK   (AK_RA_BLK - 1u)
-#define AK_RA_SHARDS 8u
-#define AK_RA_WAYS   16u
-typedef struct { int fd; uint32_t gen; int64_t base; size_t valid; uint64_t lru; uint8_t *buf; } AkRaSlot;
-typedef struct { pthread_mutex_t mu; uint64_t tick; AkRaSlot slots[AK_RA_WAYS]; } AkRaShard;
-static AkRaShard g_ak_ra[AK_RA_SHARDS] = {
-    {PTHREAD_MUTEX_INITIALIZER},{PTHREAD_MUTEX_INITIALIZER},{PTHREAD_MUTEX_INITIALIZER},{PTHREAD_MUTEX_INITIALIZER},
-    {PTHREAD_MUTEX_INITIALIZER},{PTHREAD_MUTEX_INITIALIZER},{PTHREAD_MUTEX_INITIALIZER},{PTHREAD_MUTEX_INITIALIZER}
-};
-static volatile uint32_t g_ak_fd_gen[4096];
-typedef struct { int fd; uint32_t gen; int64_t base; } AkPrefReq;
-static AkPrefReq g_ak_pq[64]; static uint32_t g_ak_pq_r = 0, g_ak_pq_w = 0;
-static pthread_mutex_t g_ak_pq_mu = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t  g_ak_pq_cv = PTHREAD_COND_INITIALIZER;
-static pthread_once_t  g_ak_pq_once = PTHREAD_ONCE_INIT;
-static void ak_ra_invalidate_fd(int fd) {
-    if (fd < 0) return;
-    if (fd < 4096) __atomic_fetch_add(&g_ak_fd_gen[fd], 1u, __ATOMIC_RELEASE);
-    for (uint32_t s = 0; s < AK_RA_SHARDS; s++) {
-        pthread_mutex_lock(&g_ak_ra[s].mu);
-        for (uint32_t w = 0; w < AK_RA_WAYS; w++) if (g_ak_ra[s].slots[w].fd == fd) g_ak_ra[s].slots[w].fd = -1;
-        pthread_mutex_unlock(&g_ak_ra[s].mu);
-    }
-}
-static void ak_ra_fill_block(int fd, uint32_t gen, int64_t base) {
-    uint32_t si = (uint32_t)(((uint64_t)(base >> 19) ^ (uint64_t)fd) & (AK_RA_SHARDS - 1u));
-    AkRaShard *sh = &g_ak_ra[si]; pthread_mutex_lock(&sh->mu);
-    AkRaSlot *vic = &sh->slots[0];
-    for (uint32_t w = 0; w < AK_RA_WAYS; w++) {
-        if (sh->slots[w].fd == fd && sh->slots[w].gen == gen && sh->slots[w].base == base && sh->slots[w].buf) { pthread_mutex_unlock(&sh->mu); return; }
-        if (sh->slots[w].lru < vic->lru) vic = &sh->slots[w];
-    }
-    if (!vic->buf) vic->buf = (uint8_t *)malloc(AK_RA_BLK);
-    uint8_t *tbuf = vic->buf; vic->fd = -1; pthread_mutex_unlock(&sh->mu);
-    if (!tbuf || (fd < 4096 && __atomic_load_n(&g_ak_fd_gen[fd], __ATOMIC_ACQUIRE) != gen)) return;
-    size_t got = 0;
-    while (got < AK_RA_BLK) { ssize_t r = pread(fd, tbuf + got, AK_RA_BLK - got, base + (int64_t)got); if (r < 0) { if (errno == EINTR) continue; return; } if (r == 0) break; got += (size_t)r; }
-    if (!got) return;
-    pthread_mutex_lock(&sh->mu);
-    if (fd >= 4096 || __atomic_load_n(&g_ak_fd_gen[fd], __ATOMIC_ACQUIRE) == gen) { vic->fd = fd; vic->gen = gen; vic->base = base; vic->valid = got; vic->lru = ++sh->tick; }
-    pthread_mutex_unlock(&sh->mu);
-}
-static void *ak_ra_bg_worker(void *arg) {
-    (void)arg;
-#ifdef __ANDROID__
-    pthread_setname_np(pthread_self(), "ak_ra_bg");
-#endif
-    for (;;) { pthread_mutex_lock(&g_ak_pq_mu); while (g_ak_pq_r == g_ak_pq_w) pthread_cond_wait(&g_ak_pq_cv, &g_ak_pq_mu); AkPrefReq req = g_ak_pq[g_ak_pq_r++ & 63u]; pthread_mutex_unlock(&g_ak_pq_mu); ak_ra_fill_block(req.fd, req.gen, req.base); }
-}
-static void ak_ra_init_bg(void) { for (int i = 0; i < 2; i++) { pthread_t t; if (pthread_create(&t, NULL, ak_ra_bg_worker, NULL) == 0) pthread_detach(t); } }
-static void ak_ra_prefetch_async(int fd, uint32_t gen, int64_t base) {
-    pthread_once(&g_ak_pq_once, ak_ra_init_bg); pthread_mutex_lock(&g_ak_pq_mu);
-    if (g_ak_pq_w - g_ak_pq_r < 60u) { g_ak_pq[g_ak_pq_w++ & 63u] = (AkPrefReq){fd, gen, base}; pthread_cond_signal(&g_ak_pq_cv); }
-    pthread_mutex_unlock(&g_ak_pq_mu);
-}
-static int64_t ak_ra_pread(int fd, uint8_t *dst, size_t size, int64_t offset) {
-    uint32_t gen = (fd >= 0 && fd < 4096) ? __atomic_load_n(&g_ak_fd_gen[fd], __ATOMIC_ACQUIRE) : 0;
-    size_t total = 0;
-    while (total < size) {
-        int64_t pos = offset + (int64_t)total, base = pos & ~(int64_t)AK_RA_MASK;
-        size_t boff = (size_t)(pos - base), want = size - total;
-        if (want > AK_RA_BLK - boff) want = AK_RA_BLK - boff;
-        uint32_t si = (uint32_t)(((uint64_t)(base >> 19) ^ (uint64_t)fd) & (AK_RA_SHARDS - 1u));
-        AkRaShard *sh = &g_ak_ra[si]; pthread_mutex_lock(&sh->mu);
-        AkRaSlot *hit = NULL, *vic = &sh->slots[0];
-        for (uint32_t w = 0; w < AK_RA_WAYS; w++) {
-            if (sh->slots[w].fd == fd && sh->slots[w].gen == gen && sh->slots[w].base == base && sh->slots[w].buf) { hit = &sh->slots[w]; break; }
-            if (sh->slots[w].lru < vic->lru) vic = &sh->slots[w];
-        }
-        if (hit) {
-            hit->lru = ++sh->tick; if (boff >= hit->valid) { pthread_mutex_unlock(&sh->mu); break; }
-            size_t avail = hit->valid - boff; if (avail > want) avail = want;
-            memcpy(dst + total, hit->buf + boff, avail); pthread_mutex_unlock(&sh->mu);
-            total += avail; if (avail < want) break; continue;
-        }
-        if (!vic->buf) vic->buf = (uint8_t *)malloc(AK_RA_BLK);
-        uint8_t *tbuf = vic->buf; vic->fd = -1; pthread_mutex_unlock(&sh->mu);
-        if (!tbuf) return -1;
-        size_t got = 0;
-        while (got < AK_RA_BLK) { ssize_t r = pread(fd, tbuf + got, AK_RA_BLK - got, base + (int64_t)got); if (r < 0) { if (errno == EINTR) continue; return total ? (int64_t)total : -1; } if (r == 0) break; got += (size_t)r; }
-        pthread_mutex_lock(&sh->mu); vic->fd = fd; vic->gen = gen; vic->base = base; vic->valid = got; vic->lru = ++sh->tick;
-        if (boff >= got) { pthread_mutex_unlock(&sh->mu); break; }
-        size_t avail = got - boff; if (avail > want) avail = want;
-        memcpy(dst + total, tbuf + boff, avail); pthread_mutex_unlock(&sh->mu);
-        if (got == AK_RA_BLK) { ak_ra_prefetch_async(fd, gen, base + (int64_t)AK_RA_BLK); ak_ra_prefetch_async(fd, gen, base + (int64_t)(2u * AK_RA_BLK)); }
-        total += avail; if (avail < want) break;
-    }
-    return (int64_t)total;
-}
-static ssize_t ak_ra_preadv(int fd, const struct iovec *iov, int iovcnt, int64_t offset) {
-    size_t sum = 0;
-    for (int i = 0; i < iovcnt; i++) { int64_t r = ak_ra_pread(fd, (uint8_t *)iov[i].iov_base, iov[i].iov_len, offset + (int64_t)sum); if (r < 0) return sum ? (ssize_t)sum : -1; sum += (size_t)r; if ((size_t)r < iov[i].iov_len) break; }
-    return (ssize_t)sum;
-}
-
 static int64_t io_all(int fd, uint8_t *buf, size_t size, int64_t offset, int is_write) {
     size_t done = 0;
     while (done < size) {
@@ -661,7 +550,15 @@ static void ovl_done(HObj *file, uint64_t ovl, uint32_t status, uint64_t bytes) 
     wr64(ovl + OVL_BYTES, bytes);
     rt_iocp_complete(file, ovl, status, bytes);
     uint64_t event_handle = rd64(ovl + OVL_EVENT) & ~3ull;   // low bit: "don't post to a completion port"
-    if (event_handle) { rt_futex_signal_event(event_handle); }
+    if (event_handle) {
+        h_lock();
+        HObj *event = h_get(event_handle);
+        if (event && event->type == HT_EVENT) {
+            event->state = 1;
+            h_wake(event);
+        }
+        h_unlock();
+    }
 }
 // ReadFile/WriteFile(h, buf, n, *done, ovl)
 static void rw_file(CPU *c, int is_write) {
@@ -685,7 +582,7 @@ static void rw_file(CPU *c, int is_write) {
             offset = -1;
         }
     }
-    int64_t moved; if (is_write) { ak_ra_invalidate_fd(fd); moved = io_all(fd, PTR(buf), size, offset, 1); } else if (size > 0 && size <= (4u * 1024u * 1024u)) { int64_t roff = offset < 0 ? lseek(fd, 0, SEEK_CUR) : offset; if (roff >= 0) { moved = ak_ra_pread(fd, (uint8_t *)PTR(buf), size, roff); if (moved >= 0 && offset < 0) lseek(fd, roff + moved, SEEK_SET); } else moved = io_all(fd, PTR(buf), size, offset, 0); } else moved = io_all(fd, PTR(buf), size, offset, 0);
+    int64_t moved = io_all(fd, PTR(buf), size, offset, is_write);
     if (moved < 0) {
         uint32_t error = errno_err(errno, NULL);
         if (ovl)
@@ -721,8 +618,6 @@ void I_kernel32_dll_WriteFile(CPU *c) {
 // has no bytes-read output, so on a TRUE return the streamer sees 0 bytes and zero-fills the pages (black textures).
 // So the read is done here at once, but reported as pending; the OVERLAPPED already holds the result.
 #include <sys/uio.h>
-static void ak_ra_invalidate_fd(int fd);
-
 void I_kernel32_dll_ReadFileScatter(CPU *c) {
     uint64_t segs = A1;
     uint64_t ovl = AN(4);
@@ -747,7 +642,7 @@ void I_kernel32_dll_ReadFileScatter(CPU *c) {
             iov[iov_count].iov_len = (page_index + 1) * page <= size ? page : size - page_index * page;
             want += iov[iov_count].iov_len;
         }
-        ssize_t read_bytes = ak_ra_preadv(fd, iov, iov_count, offset + (int64_t)total);
+        ssize_t read_bytes = preadv(fd, iov, iov_count, offset + (int64_t)total);
         if (read_bytes < 0) {
             if (errno == EINTR)
                 continue;
@@ -1541,7 +1436,7 @@ void I_kernel32_dll_GetTempFileNameA(CPU *c) {
         int error = errno;
         free(host);
         if (fd >= 0) {
-            { int _cfd = (fd); ak_ra_invalidate_fd(_cfd); close(_cfd); }
+            close(fd);
             strlcpy(PTR(A3), name, MAX_PATH);
             RET(unique);
             return;

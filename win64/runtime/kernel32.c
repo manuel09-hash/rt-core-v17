@@ -297,7 +297,7 @@ static void ak_pin_thread_by_name(const char *name) {
         tier = 1;
     } else if (strstr(name, "Hydra") || strstr(name, "Audio") ||
                strstr(name, "Wwise") || strstr(name, "Stat") || strstr(name, "Http") ||
-               strstr(name, "Telemetry") || strstr(name, "dxvk")) {
+               strstr(name, "Telemetry")) {
         tier = 3;
     }
     t_ak_tier = tier;
@@ -2500,14 +2500,14 @@ static void *ak_topology_governor(void *arg) {
                 int fd = open(pbuf, O_RDONLY);
                 if (fd >= 0) { ssize_t r = read(fd, comm, sizeof(comm) - 1); close(fd); if (r > 0 && comm[r-1] == 10) comm[r-1] = 0; }
                 unsigned long cmask = 0; int prio = 0;
-                if (tid == (int)pid) {
+                if (strstr(comm, "SDLThread") || strstr(comm, "GameThread")) {
                     cmask = (1ul << 7); prio = -10; /* GameThread EXCLUSIVE Prime X4 */
                 } else if (strstr(comm, "RenderingThread")) {
                     cmask = (1ul << 6); prio = -10; g_ak_render_tid = tid;
                 } else if (strstr(comm, "dxvk-cs") || strstr(comm, "dxvk-submit") || strstr(comm, "dxvk-queue") || strstr(comm, "dxvk-present") || strstr(comm, "erofg") || strstr(comm, "ZeroFG")) {
                     cmask = (1ul << 4) | (1ul << 5); prio = -8; /* GPU Feeder parallel on Big A720 #4-5 */
                     if (strstr(comm, "dxvk-cs")) g_ak_dxvk_cs_tid = tid;
-                } else if (strstr(comm, "dxvk-shader") || strstr(comm, "disk$") || strstr(comm, "tu_") || strstr(comm, "AK::") || strstr(comm, "AK ") || strstr(comm, "XAudio") || strstr(comm, "Hydra") || strstr(comm, "ak_ra_bg") || strstr(comm, "SDL")) {
+                } else if (tid == (int)pid || strstr(comm, "dxvk-shader") || strstr(comm, "disk$") || strstr(comm, "tu_") || strstr(comm, "AK::") || strstr(comm, "AK ") || strstr(comm, "XAudio") || strstr(comm, "Hydra") || strstr(comm, "ak_ra_bg")) {
                     cmask = (1ul << 0) | (1ul << 1) | (1ul << 2); prio = 5;
                 } else if (tr <= 1 && (strstr(comm, "Turbulence") || strstr(comm, "Apex") || strstr(comm, "APEX"))) {
                     cmask = (1ul << 1) | (1ul << 2) | (1ul << 3); prio = 2; /* Mobile Physics budget on Low/Potato */
