@@ -295,7 +295,7 @@ static void ak_pin_thread_by_name(const char *name) {
     uint8_t tier = 2;
     if (strstr(name, "RenderingThread") || strstr(name, "GameThread")) {
         tier = 1;
-    } else if (strstr(name, "Hydra") || strstr(name, "Async") || strstr(name, "Audio") ||
+    } else if (strstr(name, "Hydra") || strstr(name, "Audio") ||
                strstr(name, "Wwise") || strstr(name, "Stat") || strstr(name, "Http") ||
                strstr(name, "Telemetry") || strstr(name, "dxvk")) {
         tier = 3;

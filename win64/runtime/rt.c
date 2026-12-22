@@ -116,6 +116,13 @@ void rt_register_module(const GModule *module) {
 __attribute__((visibility("hidden"))) gfn rt_fast_tab[RT_FAST_N];
 uint64_t rt_fast_lo = RT_FAST_LO;
 uint64_t rt_fast_n = RT_FAST_N;
+#ifdef __ANDROID__
+__attribute__((constructor(101))) static void ak_disable_heap_tagging(void) {
+    typedef int (*mallopt_fn)(int, int);
+    mallopt_fn fn = (mallopt_fn)dlsym(RTLD_DEFAULT, "mallopt");
+    if (fn) fn(-204, 0); /* M_BIONIC_SET_HEAP_TAGGING_LEVEL = NONE */
+}
+#endif
 __attribute__((constructor(102))) static void fast_init(void) {
     for (int i = 0; i < ngfuncs; i++) {
         uint64_t offset = gfuncs[i].addr - RT_FAST_LO;

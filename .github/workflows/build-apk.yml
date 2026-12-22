@@ -65,7 +65,7 @@ jobs:
               <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
               <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
               <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
-              <application android:appCategory="game" android:label="${appLabel}" android:extractNativeLibs="true" android:largeHeap="true">
+              <application android:appCategory="game" android:allowNativeHeapPointerTagging="false" android:label="${appLabel}" android:extractNativeLibs="true" android:largeHeap="true">
                   <activity android:name=".LauncherActivity"
                       android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
                       android:exported="true"
