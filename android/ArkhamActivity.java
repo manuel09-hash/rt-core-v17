@@ -1110,27 +1110,9 @@ public class ArkhamActivity extends SDLActivity {
             selectTab(1);
         }
 
+        boolean engLoaded = false;
         int engShadows = 1, engLod = 2, engLighting = 2, engParticles = 1;
         int fxRain = 1, fxFog = 1, fxAo = 1, fxBloom = 1, fxDof = 1, fxMblur = 0, fxPost = 1;
-        {
-            try {
-                int defT = 2;
-                String _t = System.getenv("ARKHAM_TIER");
-                if (_t != null) defT = Integer.parseInt(_t.trim());
-                android.content.SharedPreferences ep = act.getSharedPreferences("arkham_engine_prefs", android.content.Context.MODE_PRIVATE);
-                engShadows = ep.getInt("shadows", defT);
-                engLod = ep.getInt("lod", defT);
-                engLighting = ep.getInt("lighting", defT);
-                engParticles = ep.getInt("particles", defT);
-                fxRain = ep.getInt("rain", 1);
-                fxFog = ep.getInt("fog", 1);
-                fxAo = ep.getInt("ao", defT >= 2 ? 1 : 0);
-                fxBloom = ep.getInt("bloom", 1);
-                fxDof = ep.getInt("dof", defT >= 2 ? 1 : 0);
-                fxMblur = ep.getInt("mblur", 0);
-                fxPost = ep.getInt("postfx", 1);
-            } catch (Exception ignored) {}
-        }
         void saveEngineCfg() {
             try {
                 act.getSharedPreferences("arkham_engine_prefs", android.content.Context.MODE_PRIVATE).edit()
@@ -1145,6 +1127,26 @@ public class ArkhamActivity extends SDLActivity {
             } catch (Exception ignored) {}
         }
         void buildPerfTab() {
+            if (!engLoaded) {
+                engLoaded = true;
+                try {
+                    int defT = 2;
+                    String _t = System.getenv("ARKHAM_TIER");
+                    if (_t != null) defT = Integer.parseInt(_t.trim());
+                    android.content.SharedPreferences ep = act.getSharedPreferences("arkham_engine_prefs", android.content.Context.MODE_PRIVATE);
+                    engShadows = ep.getInt("shadows", defT);
+                    engLod = ep.getInt("lod", defT);
+                    engLighting = ep.getInt("lighting", defT);
+                    engParticles = ep.getInt("particles", defT);
+                    fxRain = ep.getInt("rain", 1);
+                    fxFog = ep.getInt("fog", 1);
+                    fxAo = ep.getInt("ao", defT >= 2 ? 1 : 0);
+                    fxBloom = ep.getInt("bloom", 1);
+                    fxDof = ep.getInt("dof", defT >= 2 ? 1 : 0);
+                    fxMblur = ep.getInt("mblur", 0);
+                    fxPost = ep.getInt("postfx", 1);
+                } catch (Exception ignored) {}
+            }
             addTitle("WAYNETECH ENGINE & PERFORMANCE", "Per-Category Live UE3 Controls, Upscalers & ZeroFG");
             String[] tierNames = new String[]{"POTATO", "LOW", "MED", "HIGH", "ULTRA"};
             int[] tierVals = new int[]{0,1,2,3,4};
