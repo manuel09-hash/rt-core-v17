@@ -2454,29 +2454,109 @@ void I_kernel32_dll_GetProfileIntA(CPU *c) {
 // performance overlay samples its worker threads this way: zeros hid their CPU rows).
 #include "host/process.h"
 #include <sys/stat.h>
-static volatile int g_ak_live_tier = -1;
-static volatile uint32_t g_ak_tier_poll = 0;
-int ak_engine_live_tier(void) {
-    int cur = __atomic_load_n(&g_ak_live_tier, __ATOMIC_RELAXED);
-    if (__builtin_expect(cur < 0, 0)) {
-        const char *s = getenv("ARKHAM_TIER");
-        cur = s ? atoi(s) : 2;
-        if (cur < 0) cur = 0; else if (cur > 4) cur = 4;
-        __atomic_store_n(&g_ak_live_tier, cur, __ATOMIC_RELAXED);
-    }
-    if (__builtin_expect((++g_ak_tier_poll & 2047u) == 0u, 0)) {
-        int fd = open("/sdcard/Download/ArkhamKnightRecomp/arkham_tier.cfg", O_RDONLY);
-        if (fd >= 0) {
-            char b[8] = {0};
-            if (read(fd, b, 4) > 0 && b[0] >= '0' && b[0] <= '4') {
-                cur = b[0] - '0';
-                __atomic_store_n(&g_ak_live_tier, cur, __ATOMIC_RELAXED);
-            }
-            close(fd);
-        }
-    }
-    return cur;
+typedef struct {
+    uint8_t shadows, lod, lighting, particles;
+    uint8_t rain, fog, ao, bloom, dof, mblur, postfx, inited;
+} AkEngineCfg;
+volatile AkEngineCfg g_ak_ecfg = { 1, 2, 2, 1, 1, 1, 1, 1, 1, 0, 1, 0 };
+static float g_ak_orig_dist_scale = 0.0f;
+
+void ak_engine_apply_ue3_ram(void) {
+    float cur_d = *(volatile float *)(uintptr_t)0x1431917fcull;
+    if (cur_d <= 0.05f || cur_d > 100.0f) return;
+    if (__builtin_expect(g_ak_orig_dist_scale <= 0.05f, 0)) g_ak_orig_dist_scale = cur_d;
+    uint8_t s = g_ak_ecfg.shadows; if (s > 4) s = 4;
+    uint8_t l = g_ak_ecfg.lod; if (l > 4) l = 4;
+    uint8_t li = g_ak_ecfg.lighting; if (li > 4) li = 4;
+    uint8_t p = g_ak_ecfg.particles; if (p > 4) p = 4;
+    /* 1. Shadows */
+    *(volatile uint32_t *)(uintptr_t)0x143191910ull = (s == 0) ? 0u : 1u;
+    *(volatile uint32_t *)(uintptr_t)0x143191914ull = (s <= 1) ? 0u : 1u;
+    static const uint32_t k_shq[5] = { 0u, 0u, 1u, 2u, 3u };
+    *(volatile uint32_t *)(uintptr_t)0x143191db4ull = *(k_shq + s);
+    /* 2. World LOD & Distance */
+    static const int32_t k_det[5] = { 0, 0, 1, 2, 2 };
+    static const int32_t k_sklod[5] = { 3, 2, 1, 0, 0 };
+    static const float k_dd[5] = { 0.42f, 0.60f, 0.78f, 0.95f, 1.10f };
+    static const float k_mlod[5] = { 0.45f, 0.65f, 0.85f, 1.00f, 1.20f };
+    *(volatile int32_t *)(uintptr_t)0x1431917f8ull = *(k_det + l);
+    *(volatile uint32_t *)(uintptr_t)0x143191db8ull = (uint32_t)*(k_det + l);
+    *(volatile uint32_t *)(uintptr_t)0x143191dbcull = (uint32_t)*(k_det + l);
+    *(volatile int32_t *)(uintptr_t)0x1431918acull = *(k_sklod + l);
+    *(volatile float *)(uintptr_t)0x1431917fcull = g_ak_orig_dist_scale * (*(k_dd + l));
+    *(volatile float *)(uintptr_t)0x143104760ull = *(k_mlod + l);
+    *(volatile float *)(uintptr_t)0x143104764ull = *(k_mlod + l);
+    *(volatile float *)(uintptr_t)0x143104768ull = *(k_mlod + l);
+    /* 3. Lighting Quality */
+    static const float k_lrad[5] = { 0.14f, 0.09f, 0.055f, 0.035f, 0.02f };
+    *(volatile uint32_t *)(uintptr_t)0x14319181cull = (li <= 2) ? 1u : 0u;
+    *(volatile float *)(uintptr_t)0x143104740ull = *(k_lrad + li);
+    /* 4. Particles & Cloth */
+    static const int32_t k_plod[5] = { 4, 2, 1, 0, 0 };
+    static const float k_pscl[5] = { 0.42f, 0.65f, 0.85f, 1.00f, 1.20f };
+    static const float k_apex[5] = { 0.25f, 0.50f, 0.75f, 1.00f, 1.25f };
+    *(volatile int32_t *)(uintptr_t)0x1431918b4ull = *(k_plod + p);
+    *(volatile float *)(uintptr_t)0x1431918b0ull = *(k_pscl + p);
+    *(volatile float *)(uintptr_t)0x14311bb98ull = *(k_apex + p);
+    *(volatile uint32_t *)(uintptr_t)0x143191dc0ull = 0u;
+    *(volatile uint32_t *)(uintptr_t)0x1431918a8ull = 1u;
+    /* 5..11. Direct Live Boolean Toggles */
+    *(volatile uint32_t *)(uintptr_t)0x143191dc4ull = g_ak_ecfg.rain ? 1u : 0u;
+    *(volatile uint32_t *)(uintptr_t)0x1431918a0ull = g_ak_ecfg.fog ? 1u : 0u;
+    *(volatile uint32_t *)(uintptr_t)0x143191dc8ull = g_ak_ecfg.fog ? 1u : 0u;
+    *(volatile uint32_t *)(uintptr_t)0x143191844ull = g_ak_ecfg.ao ? 1u : 0u;
+    *(volatile uint32_t *)(uintptr_t)0x143191850ull = g_ak_ecfg.bloom ? 1u : 0u;
+    *(volatile uint32_t *)(uintptr_t)0x143191840ull = g_ak_ecfg.dof ? 1u : 0u;
+    *(volatile uint32_t *)(uintptr_t)0x143191830ull = g_ak_ecfg.mblur ? 1u : 0u;
+    *(volatile uint32_t *)(uintptr_t)0x143191d8cull = g_ak_ecfg.mblur ? 1u : 0u;
+    *(volatile uint32_t *)(uintptr_t)0x143191858ull = g_ak_ecfg.postfx ? 1u : 0u;
+    *(volatile uint32_t *)(uintptr_t)0x14319189cull = g_ak_ecfg.postfx ? 1u : 0u;
 }
+
+void ak_engine_poll_cfg(void) {
+    int fd = open("/sdcard/Download/ArkhamKnightRecomp/arkham_engine.cfg", O_RDONLY);
+    if (fd >= 0) {
+        char b[64] = {0};
+        ssize_t n = read(fd, b, sizeof(b) - 1);
+        close(fd);
+        if (n > 0) {
+            int v[12] = {1,2,2,1, 1,1,1,1,1,0,1,0};
+            int k = 0;
+            for (int i = 0; *(b + i) && k < 11; i++) {
+                if (*(b + i) >= '0' && *(b + i) <= '9') { *(v + k) = *(b + i) - '0'; k++; }
+            }
+            if (k == 11) {
+                int v0 = *(v + 0), v1 = *(v + 1), v2 = *(v + 2), v3 = *(v + 3);
+                g_ak_ecfg.shadows = (uint8_t)(v0 > 4 ? 4 : v0);
+                g_ak_ecfg.lod = (uint8_t)(v1 > 4 ? 4 : v1);
+                g_ak_ecfg.lighting = (uint8_t)(v2 > 4 ? 4 : v2);
+                g_ak_ecfg.particles = (uint8_t)(v3 > 4 ? 4 : v3);
+                g_ak_ecfg.rain = (uint8_t)(*(v + 4) ? 1 : 0);
+                g_ak_ecfg.fog = (uint8_t)(*(v + 5) ? 1 : 0);
+                g_ak_ecfg.ao = (uint8_t)(*(v + 6) ? 1 : 0);
+                g_ak_ecfg.bloom = (uint8_t)(*(v + 7) ? 1 : 0);
+                g_ak_ecfg.dof = (uint8_t)(*(v + 8) ? 1 : 0);
+                g_ak_ecfg.mblur = (uint8_t)(*(v + 9) ? 1 : 0);
+                g_ak_ecfg.postfx = (uint8_t)(*(v + 10) ? 1 : 0);
+                g_ak_ecfg.inited = 1;
+            }
+        }
+    } else if (!g_ak_ecfg.inited) {
+        const char *s = getenv("ARKHAM_TIER");
+        int t = s ? atoi(s) : 2; if (t < 0) t = 0; if (t > 4) t = 4;
+        g_ak_ecfg.shadows = (uint8_t)t; g_ak_ecfg.lod = (uint8_t)t;
+        g_ak_ecfg.lighting = (uint8_t)t; g_ak_ecfg.particles = (uint8_t)t;
+        g_ak_ecfg.inited = 1;
+    }
+    ak_engine_apply_ue3_ram();
+}
+
+int ak_engine_live_tier(void) {
+    if (__builtin_expect(!g_ak_ecfg.inited, 0)) ak_engine_poll_cfg();
+    return (int)g_ak_ecfg.lod;
+}
+int ak_engine_shadows_tier(void) { return (int)g_ak_ecfg.shadows; }
+int ak_engine_rain_enabled(void) { return (int)g_ak_ecfg.rain; }
 #ifdef __ANDROID__
 #include <dirent.h>
 #include <sched.h>

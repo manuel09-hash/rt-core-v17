@@ -50,7 +50,25 @@ public class ArkhamActivity extends SDLActivity {
             String cacheDir = getCacheDir().getAbsolutePath();
             int akTier = getIntent().getIntExtra("ARKHAM_TIER", 2);
             Os.setenv("ARKHAM_TIER", String.valueOf(akTier), true);
-            try { java.io.File tf = new java.io.File("/sdcard/Download/ArkhamKnightRecomp/arkham_tier.cfg"); tf.getParentFile().mkdirs(); java.io.FileOutputStream fos = new java.io.FileOutputStream(tf); fos.write(String.valueOf(akTier).getBytes()); fos.close(); } catch (Throwable ignored) {}
+            try {
+                android.content.SharedPreferences ep = getSharedPreferences("arkham_engine_prefs", MODE_PRIVATE);
+                int es = ep.getInt("shadows", akTier);
+                int el = ep.getInt("lod", akTier);
+                int eli = ep.getInt("lighting", akTier);
+                int epc = ep.getInt("particles", akTier);
+                int erain = ep.getInt("rain", 1);
+                int efog = ep.getInt("fog", 1);
+                int eao = ep.getInt("ao", akTier >= 2 ? 1 : 0);
+                int ebloom = ep.getInt("bloom", 1);
+                int edof = ep.getInt("dof", akTier >= 2 ? 1 : 0);
+                int emb = ep.getInt("mblur", 0);
+                int epfx = ep.getInt("postfx", 1);
+                java.io.File ef = new java.io.File("/sdcard/Download/ArkhamKnightRecomp/arkham_engine.cfg");
+                ef.getParentFile().mkdirs();
+                java.io.FileWriter fw = new java.io.FileWriter(ef);
+                fw.write(es+","+el+","+eli+","+epc+","+erain+","+efog+","+eao+","+ebloom+","+edof+","+emb+","+epfx);
+                fw.close();
+            } catch (Throwable ignored) {}
             Os.setenv("DXVK_STATE_CACHE", "1", true);
             Os.setenv("DXVK_STATE_CACHE_PATH", cacheDir, true);
             Os.setenv("MESA_SHADER_CACHE_DIR", cacheDir, true);
@@ -1092,19 +1110,79 @@ public class ArkhamActivity extends SDLActivity {
             selectTab(1);
         }
 
-        int engineTier = 2; { try { String _t = System.getenv("ARKHAM_TIER"); if (_t != null) engineTier = Integer.parseInt(_t.trim()); } catch (Exception ignored) {} }
+        int engShadows = 1, engLod = 2, engLighting = 2, engParticles = 1;
+        int fxRain = 1, fxFog = 1, fxAo = 1, fxBloom = 1, fxDof = 1, fxMblur = 0, fxPost = 1;
+        {
+            try {
+                int defT = 2;
+                String _t = System.getenv("ARKHAM_TIER");
+                if (_t != null) defT = Integer.parseInt(_t.trim());
+                android.content.SharedPreferences ep = act.getSharedPreferences("arkham_engine_prefs", android.content.Context.MODE_PRIVATE);
+                engShadows = ep.getInt("shadows", defT);
+                engLod = ep.getInt("lod", defT);
+                engLighting = ep.getInt("lighting", defT);
+                engParticles = ep.getInt("particles", defT);
+                fxRain = ep.getInt("rain", 1);
+                fxFog = ep.getInt("fog", 1);
+                fxAo = ep.getInt("ao", defT >= 2 ? 1 : 0);
+                fxBloom = ep.getInt("bloom", 1);
+                fxDof = ep.getInt("dof", defT >= 2 ? 1 : 0);
+                fxMblur = ep.getInt("mblur", 0);
+                fxPost = ep.getInt("postfx", 1);
+            } catch (Exception ignored) {}
+        }
+        void saveEngineCfg() {
+            try {
+                act.getSharedPreferences("arkham_engine_prefs", android.content.Context.MODE_PRIVATE).edit()
+                    .putInt("shadows", engShadows).putInt("lod", engLod)
+                    .putInt("lighting", engLighting).putInt("particles", engParticles)
+                    .putInt("rain", fxRain).putInt("fog", fxFog).putInt("ao", fxAo)
+                    .putInt("bloom", fxBloom).putInt("dof", fxDof).putInt("mblur", fxMblur).putInt("postfx", fxPost)
+                    .apply();
+                java.io.FileWriter fw = new java.io.FileWriter("/sdcard/Download/ArkhamKnightRecomp/arkham_engine.cfg");
+                fw.write(engShadows+","+engLod+","+engLighting+","+engParticles+","+fxRain+","+fxFog+","+fxAo+","+fxBloom+","+fxDof+","+fxMblur+","+fxPost);
+                fw.close();
+            } catch (Exception ignored) {}
+        }
         void buildPerfTab() {
-            addTitle("WAYNETECH PERFORMANCE", "Normal & Flagship Upscalers, AA, ZeroFG & NPU");
+            addTitle("WAYNETECH ENGINE & PERFORMANCE", "Per-Category Live UE3 Controls, Upscalers & ZeroFG");
+            String[] tierNames = new String[]{"POTATO", "LOW", "MED", "HIGH", "ULTRA"};
+            int[] tierVals = new int[]{0,1,2,3,4};
+            String[] onOffNames = new String[]{"OFF", "ON"};
+            int[] onOffVals = new int[]{0,1};
 
-            addSection("UE3 ENGINE TIER (LIVE)");
-            addRow(new String[]{"POTATO", "LOW", "MED", "HIGH", "ULTRA"}, new int[]{0,1,2,3,4}, engineTier, v -> {
-                engineTier = v;
-                try {
-                    java.io.FileWriter fw = new java.io.FileWriter("/sdcard/Download/ArkhamKnightRecomp/arkham_tier.cfg");
-                    fw.write(String.valueOf(v));
-                    fw.close();
-                } catch (Exception ignored) {}
-            });
+            addSection("SHADOWS QUALITY (CPU HEAVY)");
+            addRow(tierNames, tierVals, engShadows, v -> { engShadows = v; saveEngineCfg(); });
+
+            addSection("WORLD LOD & DRAW DISTANCE (CPU HEAVY)");
+            addRow(tierNames, tierVals, engLod, v -> { engLod = v; saveEngineCfg(); });
+
+            addSection("LIGHTING QUALITY");
+            addRow(tierNames, tierVals, engLighting, v -> { engLighting = v; saveEngineCfg(); });
+
+            addSection("PARTICLES & CLOTH (COMBAT / CAPE)");
+            addRow(tierNames, tierVals, engParticles, v -> { engParticles = v; saveEngineCfg(); });
+
+            addSection("RAIN FX (DIRECT LIVE INTERCEPT)");
+            addRow(onOffNames, onOffVals, fxRain, v -> { fxRain = v; saveEngineCfg(); });
+
+            addSection("VOLUMETRIC & FOG");
+            addRow(onOffNames, onOffVals, fxFog, v -> { fxFog = v; saveEngineCfg(); });
+
+            addSection("AMBIENT OCCLUSION (AO)");
+            addRow(onOffNames, onOffVals, fxAo, v -> { fxAo = v; saveEngineCfg(); });
+
+            addSection("BLOOM");
+            addRow(onOffNames, onOffVals, fxBloom, v -> { fxBloom = v; saveEngineCfg(); });
+
+            addSection("DEPTH OF FIELD (DOF)");
+            addRow(onOffNames, onOffVals, fxDof, v -> { fxDof = v; saveEngineCfg(); });
+
+            addSection("MOTION BLUR");
+            addRow(onOffNames, onOffVals, fxMblur, v -> { fxMblur = v; saveEngineCfg(); });
+
+            addSection("LENS FLARES & DISTORTION");
+            addRow(onOffNames, onOffVals, fxPost, v -> { fxPost = v; saveEngineCfg(); });
 
             addSection("UPSCALER (NORMAL PHONES)");
             addRow(new String[]{"Off", "SGSR 1.0", "FSR 1.0", "NIS"}, new int[]{0,1,2,3}, upscaler, v -> upscaler = v);

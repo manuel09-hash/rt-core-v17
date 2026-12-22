@@ -85,9 +85,22 @@ jobs:
           NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
           CC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang"
           "$CC" -O3 -fvectorize -fslp-vectorize -flto=thin -march=armv8.4-a+lse+rcpc -mtune=cortex-a720 -fprofile-instr-use=/tmp/ak.profdata -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -fPIC -c -DHOST_SDL3 -D__ANDROID__ -DRT_RELAX_FP -DRT_WRITE_TSO -fno-trapping-math -fno-math-errno -ffp-contract=fast -fno-strict-aliasing -fwrapv -Wno-everything -Iwin64/runtime -I. -Iak_src ak_src/code_0000.c -o build_ak/code_0000.o
+          touch /tmp/ak_patch_gate_ts
+          sleep 1
           python3 scripts/apply_csp2_game_patches.py ak_src
-          "$CC" -O3 -fvectorize -fslp-vectorize -flto=thin -march=armv8.4-a+lse+rcpc -mtune=cortex-a720 -fprofile-instr-use=/tmp/ak.profdata -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -fPIC -c -DHOST_SDL3 -D__ANDROID__ -DRT_RELAX_FP -DRT_WRITE_TSO -fno-trapping-math -fno-math-errno -ffp-contract=fast -fno-strict-aliasing -fwrapv -Wno-everything -Iwin64/runtime -I. -Iak_src ak_src/code_0006.c -o build_ak/code_0006.o
-          "$CC" -O3 -fvectorize -fslp-vectorize -flto=thin -march=armv8.4-a+lse+rcpc -mtune=cortex-a720 -fprofile-instr-use=/tmp/ak.profdata -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -fPIC -c -DHOST_SDL3 -D__ANDROID__ -DRT_RELAX_FP -DRT_WRITE_TSO -fno-trapping-math -fno-math-errno -ffp-contract=fast -fno-strict-aliasing -fwrapv -Wno-everything -Iwin64/runtime -I. -Iak_src ak_src/code_0106.c -o build_ak/code_0106.o
+          test -s ak_src/patched_manifest.txt
+          for base in $(cat ak_src/patched_manifest.txt); do
+            rm -f "build_ak/${base}.o"
+          done
+          export CC
+          cat ak_src/patched_manifest.txt | xargs -P $(nproc) -I{} bash -c 'base="$1"; "$CC" -O3 -fvectorize -fslp-vectorize -flto=thin -march=armv8.4-a+lse+rcpc -mtune=cortex-a720 -fprofile-instr-use=/tmp/ak.profdata -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -fPIC -c -DHOST_SDL3 -D__ANDROID__ -DRT_RELAX_FP -DRT_WRITE_TSO -fno-trapping-math -fno-math-errno -ffp-contract=fast -fno-strict-aliasing -fwrapv -Wno-everything -Iwin64/runtime -I. -Iak_src "ak_src/${base}.c" -o "build_ak/${base}.o"' _ {}
+          for base in $(cat ak_src/patched_manifest.txt); do
+            if [ ! -s "build_ak/${base}.o" ] || [ "build_ak/${base}.o" -ot /tmp/ak_patch_gate_ts ]; then
+              echo "❌ FATAL GATE: ${base}.o was NOT freshly compiled!"
+              exit 1
+            fi
+            echo "✅ VERIFIED FRESH OBJECT: build_ak/${base}.o"
+          done
           python3 -c 'p="ak_src/code_0166.c"; s=open(p).read(); t="void F_140e1c290(CPU *c) {"; assert t in s; open(p,"w").write(s.replace(t, t+" if(c->rcx<0x10000||c->rdx<0x10000){c->rsp+=8;return;}", 1))'
           "$CC" -O3 -fvectorize -fslp-vectorize -flto=thin -march=armv8.4-a+lse+rcpc -mtune=cortex-a720 -fprofile-instr-use=/tmp/ak.profdata -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -fPIC -c -DHOST_SDL3 -D__ANDROID__ -DRT_RELAX_FP -DRT_WRITE_TSO -fno-trapping-math -fno-math-errno -ffp-contract=fast -fno-strict-aliasing -fwrapv -Wno-everything -Iwin64/runtime -I. -Iak_src ak_src/code_0166.c -o build_ak/code_0166.o
           "$CC" -O3 -fvectorize -fslp-vectorize -flto=thin -march=armv8.4-a+lse+rcpc -mtune=cortex-a720 -fprofile-instr-use=/tmp/ak.profdata -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -fPIC -c -DHOST_SDL3 -D__ANDROID__ -DRT_RELAX_FP -DRT_WRITE_TSO -fno-trapping-math -fno-math-errno -ffp-contract=fast -fno-strict-aliasing -fwrapv -Wno-everything -Iwin64/runtime -I. -Iak_src ak_src/code_0200.c -o build_ak/code_0200.o
@@ -154,7 +167,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build_physx
-          key: physx-apex-obj-arm64-o3-neon-wtso-fma-v2-csp3
+          key: physx-apex-obj-arm64-o3-thinlto-v4
 
       - name: Download & Compile PhysX/APEX DLLs (cached after first run)
         if: steps.cache-physx.outputs.cache-hit != 'true'
@@ -168,7 +181,7 @@ jobs:
           NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
           CC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang"
           export CC
-          find physx_src -name "*.c" | sort | xargs -P $(nproc) -I{} sh -c 'f="$1"; d="$(dirname "$f")"; mod="$(basename "$d")"; out="build_physx/${mod}_$(basename "$f" .c).o"; "$CC" -O3 -fvectorize -fslp-vectorize -march=armv8.4-a+lse+rcpc -mtune=cortex-a720 -fPIC -c -DHOST_SDL3 -D__ANDROID__ -DRT_RELAX_FP -DRT_WRITE_TSO -fno-trapping-math -fno-math-errno -ffp-contract=fast -fno-strict-aliasing -fwrapv -Wno-everything -Iwin64/runtime -I. -I"$d" "$f" -o "$out"' _ {}
+          find physx_src -name "*.c" | sort | xargs -P $(nproc) -I{} sh -c 'f="$1"; d="$(dirname "$f")"; mod="$(basename "$d")"; out="build_physx/${mod}_$(basename "$f" .c).o"; "$CC" -O3 -fvectorize -fslp-vectorize -flto=thin -march=armv8.4-a+lse+rcpc -mtune=cortex-a720 -fPIC -c -DHOST_SDL3 -D__ANDROID__ -DRT_RELAX_FP -DRT_WRITE_TSO -fno-trapping-math -fno-math-errno -ffp-contract=fast -fno-strict-aliasing -fwrapv -Wno-everything -Iwin64/runtime -I. -I"$d" "$f" -o "$out"' _ {}
           echo "=== PHYSX/APEX COMPILE: $(ls build_physx/*.o | wc -l) objects ==="
 
       - name: Download DXVK-Native Headers & Generate Thunks

@@ -1794,3 +1794,29 @@ void I_kernel32_dll_GetShortPathNameA(CPU *c) {
     }
     RET(n + 1);
 }
+
+#include <zlib.h>
+int rt_zlib_uncompress_wb(uint64_t dst_va, uint64_t dst_len_va, uint64_t src_va, uint32_t src_len, int wbits) {
+    if (!dst_va || !dst_len_va || (!src_va && src_len > 0)) return -2;
+    uint32_t cap = *(uint32_t *)(uintptr_t)dst_len_va;
+    z_stream zs;
+    memset(&zs, 0, sizeof(zs));
+    zs.next_in = (Bytef *)(uintptr_t)src_va;
+    zs.avail_in = (uInt)src_len;
+    zs.next_out = (Bytef *)(uintptr_t)dst_va;
+    zs.avail_out = (uInt)cap;
+    int wb = (wbits == -1) ? (15 + 32) : wbits;
+    int err = inflateInit2(&zs, wb);
+    if (err != Z_OK) return err;
+    err = inflate(&zs, Z_FINISH);
+    if (err != Z_STREAM_END) {
+        inflateEnd(&zs);
+        return (err == Z_OK) ? Z_BUF_ERROR : err;
+    }
+    *(uint32_t *)(uintptr_t)dst_len_va = (uint32_t)zs.total_out;
+    return inflateEnd(&zs);
+}
+uint32_t rt_zlib_adler32(uint32_t adler, uint64_t buf_va, uint32_t len) {
+    if (!buf_va) return (uint32_t)adler32(0L, Z_NULL, 0);
+    return (uint32_t)adler32((uLong)adler, (const Bytef *)(uintptr_t)buf_va, (uInt)len);
+}

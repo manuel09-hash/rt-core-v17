@@ -505,6 +505,50 @@ typedef struct {
     uint32_t epoch;
 } AkCtxCache;
 extern int ak_engine_live_tier(void);
+extern int ak_engine_shadows_tier(void);
+extern int ak_engine_rain_enabled(void);
+extern void ak_engine_poll_cfg(void);
+static uint64_t g_ak_rain_shaders[256];
+static uint32_t g_ak_rain_shader_cnt = 0;
+typedef struct { uint64_t ctx; uint8_t rain_ps, rain_vs; } AkRainCtx;
+static AkRainCtx g_ak_rain_ctx[32];
+static int ak_mem_has(const uint8_t *h, size_t hlen, const char *n, size_t nlen) {
+    if (hlen < nlen) return 0;
+    for (size_t i = 0; i <= hlen - nlen; i++) {
+        if (*(h + i) == (uint8_t)(*n) && memcmp(h + i, n, nlen) == 0) return 1;
+    }
+    return 0;
+}
+static void ak_register_shader_if_rain(uint64_t sh, const uint8_t *bc, size_t len) {
+    if (!sh || !bc || len < 32) return;
+    if (ak_mem_has(bc, len, "RainDropTexture", 15) ||
+        ak_mem_has(bc, len, "RainStreakTexture", 17) ||
+        ak_mem_has(bc, len, "RainSplashTexture", 17) ||
+        ak_mem_has(bc, len, "RainSprayBuffer", 15) ||
+        ak_mem_has(bc, len, "RainSpatter", 11)) {
+        uint32_t idx = __atomic_fetch_add(&g_ak_rain_shader_cnt, 1u, __ATOMIC_RELAXED) & 255u;
+        __atomic_store_n(g_ak_rain_shaders + idx, sh, __ATOMIC_RELAXED);
+    }
+}
+static inline int ak_is_rain_sh(uint64_t sh) {
+    if (!sh) return 0;
+    uint32_t n = __atomic_load_n(&g_ak_rain_shader_cnt, __ATOMIC_RELAXED);
+    if (n > 256u) n = 256u;
+    for (uint32_t i = 0; i < n; i++) {
+        if (__atomic_load_n(g_ak_rain_shaders + i, __ATOMIC_RELAXED) == sh) return 1;
+    }
+    return 0;
+}
+static inline AkRainCtx *ak_get_rain_ctx(uint64_t ctx) {
+    uint32_t h = (uint32_t)((ctx >> 4) * 2654435761u) & 31u;
+    for (uint32_t i = 0; i < 32u; i++) {
+        AkRainCtx *s = g_ak_rain_ctx + ((h + i) & 31u);
+        uint64_t cur = __atomic_load_n(&s->ctx, __ATOMIC_RELAXED);
+        if (cur == ctx) return s;
+        if (cur == 0 && __atomic_compare_exchange_n(&s->ctx, &cur, ctx, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) return s;
+    }
+    return g_ak_rain_ctx + h;
+}
 static volatile uint32_t g_ak_cache_epoch = 1;
 static uint32_t g_ak_frame_draws = 0;
 static int g_ak_in_shadow_pass = 0;
@@ -572,19 +616,33 @@ static int call_known_function(CPU *c, uint64_t target) {
         return 0;
     uint64_t _t0 = ak_rd_cnt();
     __atomic_fetch_add(&ak_prof_calls, 1, __ATOMIC_RELAXED);
-    if (function->shim == T_ID3D11DeviceContext_DrawIndexed || function->shim == T_ID3D11DeviceContext_Draw) {
+    if (function->shim == T_ID3D11DeviceContext_PSSetShader) {
+        AkRainCtx *_rc = ak_get_rain_ctx(c->rcx);
+        _rc->rain_ps = (uint8_t)ak_is_rain_sh(c->rdx);
+    } else if (function->shim == T_ID3D11DeviceContext_VSSetShader) {
+        AkRainCtx *_rc = ak_get_rain_ctx(c->rcx);
+        _rc->rain_vs = (uint8_t)ak_is_rain_sh(c->rdx);
+    } else if (function->shim == T_ID3D11Device_CreatePixelShader || function->shim == T_ID3D11Device_CreateVertexShader) {
+        uint64_t _bc = c->rdx, _blen = c->r8, _pp = rd64(c->rsp + 0x28ull);
+        function->shim(c, target);
+        if ((uint32_t)c->rax == 0u && _bc && _blen > 32u && _pp) {
+            ak_register_shader_if_rain(rd64(_pp), (const uint8_t *)(uintptr_t)_bc, (size_t)_blen);
+        }
+        return 1;
+    }
+    if (function->shim == T_ID3D11DeviceContext_DrawIndexed || function->shim == T_ID3D11DeviceContext_Draw || function->shim == T_ID3D11DeviceContext_DrawIndexedInstanced) {
         __atomic_fetch_add(&ak_prof_draws, 1, __ATOMIC_RELAXED);
-        { uint32_t _fd = ++g_ak_frame_draws; int _tr = ak_engine_live_tier();
-          if (_tr < 4) {
-              if (g_ak_in_shadow_pass) {
-                  if (_tr <= 1) return 1; /* Low/Potato: skip offscreen city shadow cascades (baked lighting & neon intact!) */
-                  uint32_t _ic = (uint32_t)c->rdx;
-                  if (_tr == 2 && _ic < 240u) return 1; /* Medium: hero & building shadows only */
-                  if (_tr == 3 && _ic < 90u) return 1;  /* High: skip micro shadow casters */
-              } else if (function->shim == T_ID3D11DeviceContext_DrawIndexedInstanced) {
-                  static const uint32_t _cap[4] = { 145u, 220u, 320u, 450u };
-                  if (_fd > _cap[_tr] && (uint32_t)c->rdx <= 12u && (uint32_t)c->r8 >= 6u) return 1;
-              }
+        ++g_ak_frame_draws;
+        if (__builtin_expect(!ak_engine_rain_enabled(), 0)) {
+            AkRainCtx *_rc = ak_get_rain_ctx(c->rcx);
+            if (_rc->rain_ps || _rc->rain_vs) return 1;
+        }
+        { int _st = ak_engine_shadows_tier();
+          if (_st < 4 && g_ak_in_shadow_pass) {
+              if (_st <= 1) return 1;
+              uint32_t _ic = (uint32_t)c->rdx;
+              if (_st == 2 && _ic < 240u) return 1;
+              if (_st == 3 && _ic < 90u) return 1;
           }
         }
         function->shim(c, target);
@@ -596,7 +654,7 @@ static int call_known_function(CPU *c, uint64_t target) {
         ak_prof_si = (uint32_t)c->rdx;
         function->shim(c, target);
         uint64_t _now = ak_rd_cnt();
-        g_ak_frame_draws = 0; g_ak_in_shadow_pass = 0; ak_adpf_tick();
+        g_ak_frame_draws = 0; g_ak_in_shadow_pass = 0; ak_adpf_tick(); { static uint32_t _ep = 0; if ((++_ep & 15u) == 1u) ak_engine_poll_cfg(); }
         __atomic_fetch_add(&ak_prof_present_t, _now - _t0, __ATOMIC_RELAXED);
         ak_inval_cache_c(c, NULL);
         __atomic_fetch_add(&g_arkham_present_frames, 1, __ATOMIC_RELAXED);
