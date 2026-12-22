@@ -39,7 +39,7 @@ jobs:
             /tmp/SDL/include
             /tmp/SDL/build-android/libSDL3.so
             /tmp/Vulkan-Headers/include
-          key: sdl3-vulkan-arm64-v1-csp2
+          key: sdl3-vulkan-arm64-v1
 
       - name: Get SDL3 & Vulkan Headers + Build SDL3 ARM64
         if: steps.cache-sdl.outputs.cache-hit != 'true'
@@ -59,6 +59,7 @@ jobs:
           gh release download src-batmanak-v1 -p batmanak-src.tar.gz -D /tmp
           tar -xzf /tmp/batmanak-src.tar.gz -C ak_src
           rm -f /tmp/batmanak-src.tar.gz
+          python3 scripts/apply_csp2_game_patches.py ak_src
           NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
           CC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang"
           export CC
@@ -66,8 +67,6 @@ jobs:
           echo "=== BATMANAK COMPILE: $(ls build_ak/*.o | wc -l) / $(ls ak_src/*.c | wc -l) ==="
 
       - name: Hot-Patch & Recompile code_0000.c + code_0200.c
-
-      python3 scripts/apply_csp2_game_patches.py game_src
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
