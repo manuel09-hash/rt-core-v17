@@ -36,6 +36,7 @@ public class ArkhamActivity extends SDLActivity {
     public static native void nativeSendKey(int scancode, boolean down);
     public static native long nativeGetPresentFrames();
     public static native void nativeSetReflexParams(int mode, int extra, float strength, float drawAhead, float shield, int edgeFill, int invertY);
+    static java.nio.MappedByteBuffer sWarpShm = null;
 
     private OverlayView overlay;
     private BatSidebar sidebar;
@@ -48,6 +49,17 @@ public class ArkhamActivity extends SDLActivity {
             Os.setenv("FD_DEV_FEATURES", "enable_tp_ubwc_flag_hint=1", true);
             Os.unsetenv("DXVK_HUD"); // Replaced by our native Perf HUD
             Os.setenv("ARKHAM_POSTFX_CFG", new java.io.File(getFilesDir(), "arkham_postfx.cfg").getAbsolutePath(), true);
+            try {
+                java.io.File shmF = new java.io.File(getFilesDir(), "ak_warp.shm");
+                java.io.RandomAccessFile raf = new java.io.RandomAccessFile(shmF, "rw");
+                if (raf.length() < 128) raf.setLength(128);
+                sWarpShm = raf.getChannel().map(java.nio.channels.FileChannel.MapMode.READ_WRITE, 0, 128);
+                sWarpShm.order(java.nio.ByteOrder.LITTLE_ENDIAN);
+                sWarpShm.putLong(8, 0L);
+                sWarpShm.putLong(16, 0x5741594E45523230L);
+                raf.close();
+                Os.setenv("ARKHAM_WARP_SHM", shmF.getAbsolutePath(), true);
+            } catch (Exception ignored) {}
             String cacheDir = getCacheDir().getAbsolutePath();
             int akTier = getIntent().getIntExtra("ARKHAM_TIER", 2);
             Os.setenv("ARKHAM_TIER", String.valueOf(akTier), true);
@@ -489,7 +501,18 @@ public class ArkhamActivity extends SDLActivity {
                 Intent bi = act.registerReceiver(null, new android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED));
                 if (bi != null) tempC = bi.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, 0) / 10f;
             } catch (Exception ignored) {}
-            hudLine1 = tempC > 0f ? String.format(Locale.US, "FPS: %.1f | %.1f\u00B0C", fps, tempC) : String.format(Locale.US, "FPS: %.1f", fps);
+            long genNow = (sWarpShm != null) ? sWarpShm.getLong(8) : 0L;
+            float genFps = ((genNow - lastGenFrames) * 1000f) / dt;
+            lastGenFrames = genNow;
+            if (genFps < 0f || genFps > 500f) genFps = 0f;
+            int rModeNow = (sWarpShm != null) ? sWarpShm.getInt(48) : 0;
+            float r2Ms = (sWarpShm != null) ? sWarpShm.getFloat(76) : 0f;
+            String fpsPart = (genFps >= 1.5f)
+                ? String.format(Locale.US, "FPS: %d > %d", Math.round(fps), Math.round(fps + genFps))
+                : String.format(Locale.US, "FPS: %.1f", fps);
+            String r2Part = (rModeNow != 0 && r2Ms > 0.05f) ? String.format(Locale.US, " | R2: %.1fms", r2Ms) : "";
+            String tmpPart = (tempC > 0f) ? String.format(Locale.US, " | %.1f°C", tempC) : "";
+            hudLine1 = fpsPart + r2Part + tmpPart;
 
             // 2. CPU Frequency (peak active / max total MHz across cores)
             long curMax = 0, totMax = 0;
@@ -862,6 +885,18 @@ public class ArkhamActivity extends SDLActivity {
         int upscaler = 0, zerofg = 0, aaMode = 0, toneFx = 0, backend = 0, fgEngine = 0;
         int reflexMode = 0, reflexExtra = 0, reflexEdge = 0, reflexInvertY = 0;
         float reflexStrength = 1.00f, reflexDrawAhead = 0.55f, reflexShield = 0.45f;
+        void syncShm() {
+            if (sWarpShm != null) {
+                sWarpShm.putInt(48, reflexMode);
+                sWarpShm.putInt(52, reflexExtra);
+                sWarpShm.putFloat(56, reflexStrength);
+                sWarpShm.putFloat(60, reflexDrawAhead);
+                sWarpShm.putFloat(64, reflexShield);
+                sWarpShm.putInt(68, reflexEdge);
+                sWarpShm.putInt(72, reflexInvertY);
+            }
+            try { nativeSetReflexParams(reflexMode, reflexExtra, reflexStrength, reflexDrawAhead, reflexShield, reflexEdge, reflexInvertY); } catch (UnsatisfiedLinkError ignored) {}
+        }
         float brightness = 0f, contrast = 1f, saturation = 1f, gamma = 1f, vibrance = 0f, colorTemp = 0f, shadowLift = 0f, sharpness = 0f, fakeHdr = 0f, upSharpness = 0.50f;
         float touchAlpha = 1.0f;
         String npuStatus = "Tap 'Test Hexagon NPU' to probe device";
@@ -1318,15 +1353,15 @@ public class ArkhamActivity extends SDLActivity {
             addSection("ZEROFG FRAME GENERATION");
             addRow(new String[]{"Off", "2x", "3x", "4x"}, new int[]{0,1,2,3}, zerofg, v -> zerofg = v);
             addSection("REFLEX 2 FRAME WARP (WAYNEWARP ASYNC)");
-            addRow(new String[]{"Off", "On (Reflex 2)"}, new int[]{0,1}, reflexMode, v -> reflexMode = v);
+            addRow(new String[]{"Off", "On (Reflex 2)"}, new int[]{0,1}, reflexMode, v -> { reflexMode = v; syncShm(); });
             addSection("REFLEX 2 EXTRA WARP FRAMES (0.1ms GPU)");
-            addRow(new String[]{"Off", "+1 (2x)", "+2 (3x)", "+3 (4x)"}, new int[]{0,1,2,3}, reflexExtra, v -> reflexExtra = v);
-            addSlider("Warp Strength / FOV", 0.00f, 2.00f, reflexStrength, v -> reflexStrength = v);
-            addSlider("Draw Ahead (Stick Lead)", 0.00f, 1.00f, reflexDrawAhead, v -> reflexDrawAhead = v);
-            addSlider("3rd-Person Batman Shield", 0.00f, 1.00f, reflexShield, v -> reflexShield = v);
+            addRow(new String[]{"Off", "+1 (2x)", "+2 (3x)", "+3 (4x)"}, new int[]{0,1,2,3}, reflexExtra, v -> { reflexExtra = v; syncShm(); });
+            addSlider("Warp Strength / FOV", 0.00f, 2.00f, reflexStrength, v -> { reflexStrength = v; syncShm(); });
+            addSlider("Draw Ahead (Stick Lead)", 0.00f, 1.00f, reflexDrawAhead, v -> { reflexDrawAhead = v; syncShm(); });
+            addSlider("3rd-Person Batman Shield", 0.00f, 1.00f, reflexShield, v -> { reflexShield = v; syncShm(); });
             addSection("REFLEX 2 EDGE FILL & CAMERA AXIS");
-            addRow(new String[]{"Mirror", "Clamp (Raw)", "Dither"}, new int[]{0,1,2}, reflexEdge, v -> reflexEdge = v);
-            addRow(new String[]{"Normal Y", "Invert Y"}, new int[]{0,1}, reflexInvertY, v -> reflexInvertY = v);
+            addRow(new String[]{"Mirror", "Clamp (Raw)", "Dither"}, new int[]{0,1,2}, reflexEdge, v -> { reflexEdge = v; syncShm(); });
+            addRow(new String[]{"Normal Y", "Invert Y"}, new int[]{0,1}, reflexInvertY, v -> { reflexInvertY = v; syncShm(); });
             addSection("ZEROFG MOTION ENGINE");
             addRow(new String[]{"GPU Optical Flow", "Hexagon DSP"}, new int[]{0,1}, fgEngine, v -> fgEngine = v);
 
@@ -1343,7 +1378,7 @@ public class ArkhamActivity extends SDLActivity {
             contentArea.addView(st);
 
             TextView bRes = makeChip("Reset Performance Defaults", false, v -> {
-                upscaler=0; zerofg=0; aaMode=0; backend=0; fgEngine=0; upSharpness=0.50f; reflexMode=0; reflexExtra=0; reflexEdge=0; reflexInvertY=0; reflexStrength=1.00f; reflexDrawAhead=0.55f; reflexShield=0.45f;
+                upscaler=0; zerofg=0; aaMode=0; backend=0; fgEngine=0; upSharpness=0.50f; reflexMode=0; reflexExtra=0; reflexEdge=0; reflexInvertY=0; reflexStrength=1.00f; reflexDrawAhead=0.55f; reflexShield=0.45f; syncShm();
                 saveFx(); writeCfg(); selectTab(1);
             });
             LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
@@ -1590,7 +1625,7 @@ public class ArkhamActivity extends SDLActivity {
             reflexStrength = fxPrefs.getFloat("reflexStrength", 1.00f);
             reflexDrawAhead = fxPrefs.getFloat("reflexDrawAhead", 0.55f);
             reflexShield = fxPrefs.getFloat("reflexShield", 0.45f);
-            try { nativeSetReflexParams(reflexMode, reflexExtra, reflexStrength, reflexDrawAhead, reflexShield, reflexEdge, reflexInvertY); } catch (UnsatisfiedLinkError ignored) {}
+            syncShm();
         }
 
         void saveFx() {
@@ -1619,7 +1654,7 @@ public class ArkhamActivity extends SDLActivity {
                     vibrance, colorTemp, shadowLift, sharpness, fakeHdr,
                     aaMode, toneFx, backend, fgEngine, upSharpness,
                     reflexMode, reflexExtra, reflexStrength, reflexDrawAhead, reflexShield, reflexEdge, reflexInvertY));
-                try { nativeSetReflexParams(reflexMode, reflexExtra, reflexStrength, reflexDrawAhead, reflexShield, reflexEdge, reflexInvertY); } catch (UnsatisfiedLinkError ignored) {}
+                syncShm();
                 fw.close();
             } catch (Exception ignored) {}
         }

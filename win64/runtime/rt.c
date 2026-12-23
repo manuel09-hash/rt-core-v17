@@ -199,6 +199,12 @@ gfn rt_find_func(uint64_t address) {
 }
 
 int (*rt_unknown_call)(CPU *c, uint64_t target);
+static inline void ak_ic_fill(CPU *c, uint64_t target, gfn f) {
+    if (__builtin_expect(c && c->gsbase != 0, 1)) {
+        struct { uint64_t a; gfn f; } *ic = (void *)(uintptr_t)(c->gsbase + 0x1810ull + ((target >> 4) & 7ull) * 16ull);
+        ic->a = target; ic->f = f;
+    }
+}
 void call_ind_slow(CPU *c, uint64_t target) {
     if (target >= HOSTFN_BASE && target < HOSTFN_BASE + 16ull * host_function_count) {
         host_functions[(target - HOSTFN_BASE) / 16].fn(c);
@@ -211,9 +217,9 @@ void call_ind_slow(CPU *c, uint64_t target) {
         if (__builtin_expect(!l1, 0)) { l1 = (AkFnCacheSlot *)calloc(512, sizeof(AkFnCacheSlot)); *pp = l1; }
         if (l1) {
             uint32_t idx = (uint32_t)((target >> 2) ^ (target >> 11)) & 511u;
-            if (__builtin_expect(l1[idx].addr == target, 1)) { l1[idx].fn(c); return; }
+            if (__builtin_expect(l1[idx].addr == target, 1)) { ak_ic_fill(c, target, l1[idx].fn); l1[idx].fn(c); return; }
             gfn f = rt_find_func_uncached(target);
-            if (f) { l1[idx].addr = target; l1[idx].fn = f; f(c); return; }
+            if (f) { l1[idx].addr = target; l1[idx].fn = f; ak_ic_fill(c, target, f); f(c); return; }
         }
     }
     gfn function = rt_find_func_uncached(target);

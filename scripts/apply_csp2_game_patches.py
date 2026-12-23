@@ -418,6 +418,138 @@ if os.path.exists(p277):
     open(p277, "w").write(s)
     patched.append("code_0277")
 
+
+# === WAVE 3 + WAVE 4 PURE ARM64 & NEON ENGINE OVERHAUL ===
+if os.path.exists(p000):
+    s = open(p000).read()
+    if "void F_14000db40(CPU *c) {" in s and "0x143a9f930ull" in s:
+        s = replace_fn(s, "F_14000db40",
+            "void F_14000db40(CPU *c) {" + chr(10) +
+            "    float *out = (float *)(uintptr_t)c->rcx;" + chr(10) +
+            "    const uint32_t *rot = (const uint32_t *)(uintptr_t)c->rdx;" + chr(10) +
+            "    const uint32_t *org = (const uint32_t *)(uintptr_t)c->r8;" + chr(10) +
+            "    uint32_t p_u = *(rot + 0), y_u = *(rot + 1), r_u = *(rot + 2);" + chr(10) +
+            "    const float *trig = (const float *)(uintptr_t)0x143a9f930ull;" + chr(10) +
+            "    float SR = *(trig + (uint16_t)r_u), SP = *(trig + (uint16_t)p_u), SY = *(trig + (uint16_t)y_u);" + chr(10) +
+            "    float CR = *(trig + (uint16_t)(r_u + 0x4000u)), CP = *(trig + (uint16_t)(p_u + 0x4000u)), CY = *(trig + (uint16_t)(y_u + 0x4000u));" + chr(10) +
+            "    uint32_t sign_m = *(const uint32_t *)(uintptr_t)0x141bc1830ull;" + chr(10) +
+            "    float SPSR = SP * SR, CRSP = CR * SP;" + chr(10) +
+            "    float m6 = CP * SR, m8 = CRSP * CY + SY * SR;" + chr(10) +
+            "    uint32_t m6u, m8u; __builtin_memcpy(&m6u, &m6, 4); m6u ^= sign_m; __builtin_memcpy(&m6, &m6u, 4);" + chr(10) +
+            "    __builtin_memcpy(&m8u, &m8, 4); m8u ^= sign_m; __builtin_memcpy(&m8, &m8u, 4);" + chr(10) +
+            "    *(out + 0) = CY * CP; *(out + 1) = CP * SY; *(out + 2) = SP; *(out + 3) = 0.0f;" + chr(10) +
+            "    *(out + 4) = SPSR * CY - CR * SY; *(out + 5) = SPSR * SY + CY * CR; *(out + 6) = m6; *(out + 7) = 0.0f;" + chr(10) +
+            "    *(out + 8) = m8; *(out + 9) = CY * SR - CRSP * SY; *(out + 10) = CP * CR; *(out + 11) = 0.0f;" + chr(10) +
+            "    __builtin_memcpy(out + 12, org, 12); *(out + 15) = 1.0f;" + chr(10) +
+            "    __atomic_thread_fence(__ATOMIC_RELEASE);" + chr(10) +
+            "    c->r11 = c->rcx; c->rax = c->rcx; c->rsp += 8ull;" + chr(10) +
+            "}")
+        open(p000, "w").write(s)
+
+if os.path.exists(p185):
+    s = open(p185).read()
+    if "F_140f638d0_slow" not in s and "void F_140f638d0(CPU *c) {" in s:
+        s = s.replace("void F_140f638d0(CPU *c) {", "static __attribute__((noinline)) void F_140f638d0_slow(CPU *c) {", 1)
+        nx = s.find(chr(10) + "void F_", s.find("F_140f638d0_slow") + 20)
+        fast_638 = (
+            chr(10) + "void F_140f638d0(CPU *c) {" + chr(10) +
+            "    uint32_t lo = *(const uint32_t *)(uintptr_t)(c->rcx + 8ull);" + chr(10) +
+            "    if (__builtin_expect((lo & 0x1000u) != 0u, 1)) {" + chr(10) +
+            "        uint32_t hi = *(const uint32_t *)(uintptr_t)(c->rcx + 12ull);" + chr(10) +
+            "        c->rdx = hi; c->rcx = lo; c->rax = ((uint64_t)hi << 32) | (uint64_t)lo; c->rsp += 8ull; return;" + chr(10) +
+            "    }" + chr(10) +
+            "    F_140f638d0_slow(c);" + chr(10) +
+            "}" + chr(10)
+        )
+        s = s[:nx] + fast_638 + s[nx:]
+    if "F_140f577d0_slow" not in s and "void F_140f577d0(CPU *c) {" in s:
+        s = s.replace("void F_140f577d0(CPU *c) {", "extern void F_140fa4e90(CPU *c);" + chr(10) + "static __attribute__((noinline)) void F_140f577d0_slow(CPU *c) {", 1)
+        nx = s.find(chr(10) + "void F_", s.find("F_140f577d0_slow") + 20)
+        fast_577 = (
+            chr(10) + "void F_140f577d0(CPU *c) {" + chr(10) +
+            "    uint64_t g = rd64(0x14347ac90ull);" + chr(10) +
+            "    if (__builtin_expect(g != 0ull, 1)) { c->rcx = g; c->rdx = g; c->r8 = g; F_140fa4e90(c); return; }" + chr(10) +
+            "    F_140f577d0_slow(c);" + chr(10) +
+            "}" + chr(10)
+        )
+        s = s[:nx] + fast_577 + s[nx:]
+    open(p185, "w").write(s)
+
+p188 = os.path.join(src_dir, "code_0188.c")
+if os.path.exists(p188):
+    s = open(p188).read()
+    if "void F_140fb44d0(CPU *c) {" in s:
+        s = replace_fn(s, "F_140fb44d0",
+            "void F_140fb44d0(CPU *c) {" + chr(10) +
+            "    uint64_t *tbl = (uint64_t *)(uintptr_t)0x143a82fe0ull;" + chr(10) +
+            "    const uint64_t def_fn = 0x140fa5fc0ull;" + chr(10) +
+            "    if (__builtin_expect(*(const uint32_t *)(uintptr_t)0x143a8bc60ull == 0u, 0)) {" + chr(10) +
+            "        *(uint32_t *)(uintptr_t)0x143a8bc60ull = 1u;" + chr(10) +
+            "        for (uint32_t i = 0; i < 0x1000u; i++) *(tbl + i) = def_fn;" + chr(10) +
+            "        c->r8 = 0ull;" + chr(10) +
+            "    }" + chr(10) +
+            "    uint32_t idx32 = (uint32_t)c->rcx;" + chr(10) +
+            "    if (idx32 != 0xffffffffu) {" + chr(10) +
+            "        int32_t sidx = (int32_t)idx32;" + chr(10) +
+            "        if (sidx < 0 || idx32 > 0x1000u || *(tbl + (int64_t)sidx) != def_fn) {" + chr(10) +
+            "            *(uint32_t *)(uintptr_t)0x143a8b070ull = idx32;" + chr(10) +
+            "        }" + chr(10) +
+            "        uint64_t vt = *(const uint64_t *)(uintptr_t)c->rdx;" + chr(10) +
+            "        c->rcx = (uint64_t)(int64_t)sidx;" + chr(10) +
+            "        *(tbl + (int64_t)sidx) = vt;" + chr(10) +
+            "        c->rax = vt & ~0xFFull;" + chr(10) +
+            "    } else {" + chr(10) +
+            "        c->rax = c->rax & ~0xFFull;" + chr(10) +
+            "    }" + chr(10) +
+            "    c->r9 = def_fn; c->r10 = 0x143a82fe0ull; c->rsp += 8ull;" + chr(10) +
+            "}")
+    open(p188, "w").write(s)
+    if "code_0188" not in patched: patched.append("code_0188")
+
+for bname, fn_list in [
+    ("code_0001", ["F_14000fb60", "F_140012200", "F_14000f990", "F_140010140"]),
+    ("code_0045", ["F_14043b8d0"]),
+    ("code_0063", ["F_1405ac510"]),
+    ("code_0134", ["F_140af2730"]),
+]:
+    bp = os.path.join(src_dir, bname + ".c")
+    if os.path.exists(bp):
+        bs = open(bp).read()
+        ordered = sorted([f for f in fn_list if ("void " + f + "(CPU *c) {") in bs], key=lambda f: bs.find("void " + f + "(CPU *c) {"))
+        for fn_t in ordered:
+            bs = strip_write_barriers_in_fn(bs, fn_t, True)
+        if ordered:
+            open(bp, "w").write(bs)
+            if bname not in patched: patched.append(bname)
+
+# Wave 4: Run ak_post_neon_and_loops (26+ hardware NEON SIMD ops + loop fences + avg8 natives) & ak_x86scan (leaf register promotion) across ALL code_*.c in src_dir!
+import collections as _col, glob as _glob
+_sdir = os.path.dirname(os.path.abspath(__file__))
+if _sdir not in sys.path: sys.path.insert(0, _sdir)
+import ak_post_neon_and_loops as _akpost
+import ak_x86scan as _akscan
+
+_neon_files = 0
+_tot_post = _col.Counter()
+_tot_scan = _col.Counter()
+for _cf in sorted(_glob.glob(os.path.join(src_dir, "code_*.c"))):
+    _bname = os.path.basename(_cf)[:-2]
+    _orig = open(_cf).read()
+    _st_p = _col.Counter()
+    _after_p = _akpost.process(_orig, _st_p, True)
+    if _after_p != _orig or _bname in patched:
+        _st_s = _col.Counter()
+        _rep_s = []
+        _after_s = _akscan.process(_after_p, _st_s, _rep_s, _cf, False)
+        open(_cf, "w").write(_after_s)
+        _tot_post.update(_st_p)
+        _tot_scan.update(_st_s)
+        _neon_files += 1
+        if _bname not in patched:
+            patched.append(_bname)
+
+print(f"Wave 4 NEON + Leaf-Reg Pass modified {_neon_files} files! NEON stats={dict(_tot_post)} | Leaf-localized={_tot_scan['leaf-localized']}")
+
 manifest_p = os.path.join(src_dir, "patched_manifest.txt")
 open(manifest_p, "w").write(chr(10).join(patched) + chr(10))
 print("Wrote Wave 2 patched_manifest.txt:", patched)

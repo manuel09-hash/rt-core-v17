@@ -1,7 +1,6 @@
 #pragma once
 #include <vulkan/vulkan.h>
 #include <cstdint>
-extern "C" void ak_zfg_bind_shared(void* ptr);
 extern "C" void ak_zfg_eval_frame_warp(float* outDx, float* outDy, uint32_t* outFlags);
 namespace ak_zfg {
 struct HostInfo {

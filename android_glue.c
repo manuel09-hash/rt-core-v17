@@ -92,7 +92,29 @@ uint32_t host_tls_cipher(HostTls *tls) { (void)tls; return 0; }
 #include <SDL3/SDL.h>
 #include "win64/runtime/ak_reflex2_shared.h"
 #include <math.h>
-AkWarpSharedState g_ak_warp_shared = { 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0ull, 0ull, 0u, 0u, 1.0f, 0.55f, 0.45f, 0u, 0u };
+#include <fcntl.h>
+#include <stdlib.h>
+static AkWarpSharedState g_ak_warp_fallback = { 0ull, 0ull, 0ull, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0u, 0u, 1.0f, 0.55f, 0.45f, 0u, 0u, 0.f };
+static AkWarpSharedState *g_ak_shm_ptr = NULL;
+static inline AkWarpSharedState *ak_shm(void) {
+    AkWarpSharedState *p = __atomic_load_n(&g_ak_shm_ptr, __ATOMIC_ACQUIRE);
+    if (__builtin_expect(p != NULL, 1)) return p;
+    const char *path = getenv("ARKHAM_WARP_SHM");
+    if (path && *path) {
+        int fd = open(path, O_RDWR | O_CREAT, 0666);
+        if (fd >= 0) {
+            (void)ftruncate(fd, 128);
+            void *m = mmap(NULL, 128, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+            close(fd);
+            if (m != MAP_FAILED && m != NULL) {
+                p = (AkWarpSharedState *)m;
+                __atomic_store_n(&g_ak_shm_ptr, p, __ATOMIC_RELEASE);
+                return p;
+            }
+        }
+    }
+    return &g_ak_warp_fallback;
+}
 static inline uint64_t ak_glue_mono_ns(void) {
     struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
@@ -100,8 +122,8 @@ static inline uint64_t ak_glue_mono_ns(void) {
 static inline void ak_deadzone_vel(int16_t rx, int16_t ry, float *ovx, float *ovy) {
     float fx = (float)rx / 32767.0f, fy = (float)ry / 32767.0f;
     float mag = sqrtf(fx * fx + fy * fy);
-    if (mag < 0.20f) { *ovx = 0.0f; *ovy = 0.0f; return; }
-    float sc = (mag - 0.20f) / (0.80f * mag);
+    if (mag < 0.18f) { *ovx = 0.0f; *ovy = 0.0f; return; }
+    float sc = (mag - 0.18f) / (0.82f * mag);
     if (sc > 1.25f) sc = 1.25f;
     *ovx = fx * sc; *ovy = fy * sc;
 }
@@ -127,15 +149,16 @@ int gamepad_state(int user, uint8_t out[16], int guide) {
     pthread_mutex_unlock(&g_vpad_mu);
     {
         static int16_t prev_rx = 0, prev_ry = 0;
+        AkWarpSharedState *sh = ak_shm();
         float vx = 0.f, vy = 0.f;
         ak_deadzone_vel(rx, ry, &vx, &vy);
-        g_ak_warp_shared.live_vx = vx; g_ak_warp_shared.live_vy = vy;
-        g_ak_warp_shared.render_vx = vx; g_ak_warp_shared.render_vy = vy;
-        __atomic_store_n(&g_ak_warp_shared.render_ts_ns, ak_glue_mono_ns(), __ATOMIC_RELEASE);
-        if (g_ak_warp_shared.reflex_mode != 0u && g_ak_warp_shared.draw_ahead > 0.01f) {
-            float da = g_ak_warp_shared.draw_ahead;
-            float lead_x = (float)rx + (float)(rx - prev_rx) * da * 0.85f + vx * da * 3800.0f;
-            float lead_y = (float)ry + (float)(ry - prev_ry) * da * 0.85f + vy * da * 3800.0f;
+        sh->live_vx = vx; sh->live_vy = vy;
+        sh->render_vx = vx; sh->render_vy = vy;
+        __atomic_store_n(&sh->render_ts_ns, ak_glue_mono_ns(), __ATOMIC_RELEASE);
+        if (sh->reflex_mode != 0u && sh->draw_ahead > 0.01f) {
+            float da = sh->draw_ahead;
+            float lead_x = (float)rx + (float)(rx - prev_rx) * da * 0.90f + vx * da * 4200.0f;
+            float lead_y = (float)ry + (float)(ry - prev_ry) * da * 0.90f + vy * da * 4200.0f;
             if (vx == 0.f && vy == 0.f) { lead_x = (float)rx; lead_y = (float)ry; }
             if (lead_x > 32767.f) lead_x = 32767.f; else if (lead_x < -32767.f) lead_x = -32767.f;
             if (lead_y > 32767.f) lead_y = 32767.f; else if (lead_y < -32767.f) lead_y = -32767.f;
@@ -172,12 +195,13 @@ JNIEXPORT void JNICALL Java_com_arkhamrecomp_android_ArkhamActivity_nativeSetPad
     g_vpad_pkt++;
     pthread_mutex_unlock(&g_vpad_mu);
     {
+        AkWarpSharedState *sh = ak_shm();
         float vx = 0.f, vy = 0.f;
         ak_deadzone_vel((int16_t)rx, (int16_t)ry, &vx, &vy);
-        g_ak_warp_shared.stick_rx = (float)rx / 32767.0f;
-        g_ak_warp_shared.stick_ry = (float)ry / 32767.0f;
-        g_ak_warp_shared.live_vx = g_ak_warp_shared.live_vx * 0.35f + vx * 0.65f;
-        g_ak_warp_shared.live_vy = g_ak_warp_shared.live_vy * 0.35f + vy * 0.65f;
+        sh->stick_rx = (float)rx / 32767.0f;
+        sh->stick_ry = (float)ry / 32767.0f;
+        sh->live_vx = sh->live_vx * 0.30f + vx * 0.70f;
+        sh->live_vy = sh->live_vy * 0.30f + vy * 0.70f;
     }
 }
 
@@ -211,18 +235,17 @@ extern volatile uint64_t g_arkham_present_frames;
 JNIEXPORT jlong JNICALL Java_com_arkhamrecomp_android_ArkhamActivity_nativeGetPresentFrames(
     JNIEnv *env, jclass cls) {
     (void)env; (void)cls;
-    uint64_t base_f = __atomic_load_n(&g_arkham_present_frames, __ATOMIC_RELAXED);
-    uint64_t gen_f  = __atomic_load_n(&g_ak_warp_shared.gen_frames, __ATOMIC_RELAXED);
-    return (jlong)(base_f + gen_f);
+    return (jlong)__atomic_load_n(&g_arkham_present_frames, __ATOMIC_RELAXED);
 }
 JNIEXPORT void JNICALL Java_com_arkhamrecomp_android_ArkhamActivity_nativeSetReflexParams(
     JNIEnv *env, jclass cls, jint mode, jint extra, jfloat strength, jfloat drawAhead, jfloat shield, jint edgeFill, jint invertY) {
     (void)env; (void)cls;
-    g_ak_warp_shared.reflex_mode   = (uint32_t)mode;
-    g_ak_warp_shared.extra_frames  = (uint32_t)extra;
-    g_ak_warp_shared.warp_strength = (float)strength;
-    g_ak_warp_shared.draw_ahead    = (float)drawAhead;
-    g_ak_warp_shared.pivot_shield  = (float)shield;
-    g_ak_warp_shared.edge_fill     = (uint32_t)edgeFill;
-    g_ak_warp_shared.invert_y      = (uint32_t)invertY;
+    AkWarpSharedState *sh = ak_shm();
+    sh->reflex_mode   = (uint32_t)mode;
+    sh->extra_frames  = (uint32_t)extra;
+    sh->warp_strength = (float)strength;
+    sh->draw_ahead    = (float)drawAhead;
+    sh->pivot_shield  = (float)shield;
+    sh->edge_fill     = (uint32_t)edgeFill;
+    sh->invert_y      = (uint32_t)invertY;
 }

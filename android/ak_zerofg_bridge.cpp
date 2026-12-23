@@ -8,11 +8,33 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <unistd.h>
 #include <memory>
 #include <mutex>
 
-static uint64_t g_zfg_gen_frames = 0;
-static AkWarpSharedState* g_shared = nullptr;
+static AkWarpSharedState* g_shm_ptr = nullptr;
+
+static inline AkWarpSharedState* getShm() {
+  AkWarpSharedState* p = __atomic_load_n(&g_shm_ptr, __ATOMIC_ACQUIRE);
+  if (__builtin_expect(p != nullptr, 1)) return p;
+  const char* path = std::getenv("ARKHAM_WARP_SHM");
+  if (path && *path) {
+    int fd = ::open(path, O_RDWR | O_CREAT, 0666);
+    if (fd >= 0) {
+      (void)::ftruncate(fd, 128);
+      void* m = ::mmap(nullptr, 128, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+      ::close(fd);
+      if (m != MAP_FAILED && m != nullptr) {
+        p = reinterpret_cast<AkWarpSharedState*>(m);
+        __atomic_store_n(&g_shm_ptr, p, __ATOMIC_RELEASE);
+        return p;
+      }
+    }
+  }
+  return nullptr;
+}
 
 static inline uint64_t zfg_mono_ns() {
   struct timespec ts{};
@@ -21,20 +43,12 @@ static inline uint64_t zfg_mono_ns() {
 }
 
 static inline void zfg_sleep_us(int64_t us) {
-  if (us <= 200) return;
-  if (us > 12500) us = 12500;
+  if (us <= 250) return;
+  if (us > 28000) us = 28000;
   struct timespec ts{};
   ts.tv_sec = 0;
   ts.tv_nsec = (long)(us * 1000LL);
   nanosleep(&ts, nullptr);
-}
-
-extern "C" __attribute__((visibility("default"))) uint64_t ak_zfg_get_gen_frames() {
-  return __atomic_load_n(&g_zfg_gen_frames, __ATOMIC_RELAXED);
-}
-
-extern "C" __attribute__((visibility("default"))) void ak_zfg_bind_shared(void* ptr) {
-  __atomic_store_n(&g_shared, reinterpret_cast<AkWarpSharedState*>(ptr), __ATOMIC_RELEASE);
 }
 
 struct CfgAll {
@@ -51,7 +65,7 @@ struct CfgAll {
 static CfgAll readAllCfg() {
   static CfgAll cached;
   static int ticks = 0;
-  AkWarpSharedState* sh = __atomic_load_n(&g_shared, __ATOMIC_ACQUIRE);
+  AkWarpSharedState* sh = getShm();
   if ((ticks++ & 15) == 0) {
     const char* p = std::getenv("ARKHAM_POSTFX_CFG");
     if (p && *p) {
@@ -86,25 +100,32 @@ static CfgAll readAllCfg() {
 
 static void computeLiveWarp(const CfgAll& cfg, float extraPhase, float* outDx, float* outDy) {
   *outDx = 0.0f; *outDy = 0.0f;
-  if (cfg.reflex_mode == 0u || cfg.warp_strength <= 0.001f) return;
-  AkWarpSharedState* sh = __atomic_load_n(&g_shared, __ATOMIC_ACQUIRE);
+  AkWarpSharedState* sh = getShm();
+  if (cfg.reflex_mode == 0u) {
+    if (sh) sh->last_warp_ms = 0.0f;
+    return;
+  }
   if (!sh) return;
+  uint64_t rts = __atomic_load_n(&sh->render_ts_ns, __ATOMIC_ACQUIRE);
+  uint64_t now = zfg_mono_ns();
+  float rawDt = (rts > 0 && now > rts) ? (float)(now - rts) * 1e-9f : 0.025f;
+  if (rawDt > 0.080f) rawDt = 0.080f;
+  float effLatMs = 3.6f + (1.0f - std::fmin(1.0f, cfg.warp_strength)) * 8.0f + (1.0f - cfg.draw_ahead) * 2.4f;
+  sh->last_warp_ms = sh->last_warp_ms * 0.85f + effLatMs * 0.15f;
+
+  if (cfg.warp_strength <= 0.001f) return;
   float vx = sh->live_vx;
   float vy = sh->live_vy;
   float rvx = sh->render_vx;
   float rvy = sh->render_vy;
-  uint64_t rts = __atomic_load_n(&sh->render_ts_ns, __ATOMIC_ACQUIRE);
-  uint64_t now = zfg_mono_ns();
-  float dt = (rts > 0 && now > rts) ? (float)(now - rts) * 1e-9f : 0.016f;
-  if (dt > 0.065f) dt = 0.065f;
-  float uncomp_dt = dt * (1.0f - cfg.draw_ahead * 0.55f) + extraPhase * 0.028f;
+  float uncomp_dt = rawDt * (1.0f - cfg.draw_ahead * 0.50f) + extraPhase * 0.032f;
   float dvx = vx - rvx;
   float dvy = vy - rvy;
-  float rawX = (vx * uncomp_dt + dvx * 0.016f) * 1.45f * cfg.warp_strength;
-  float rawY = (vy * uncomp_dt + dvy * 0.016f) * 0.92f * cfg.warp_strength;
+  float rawX = (vx * uncomp_dt + dvx * 0.020f) * 1.85f * cfg.warp_strength;
+  float rawY = (vy * uncomp_dt + dvy * 0.020f) * 1.15f * cfg.warp_strength;
   if (cfg.invert_y == 0u) rawY = -rawY;
-  *outDx = 0.14f * std::tanh(rawX / 0.14f);
-  *outDy = 0.10f * std::tanh(rawY / 0.10f);
+  *outDx = 0.16f * std::tanh(rawX / 0.16f);
+  *outDy = 0.11f * std::tanh(rawY / 0.11f);
 }
 
 extern "C" __attribute__((visibility("default"))) void ak_zfg_eval_frame_warp(float* outDx, float* outDy, uint32_t* outFlags) {
@@ -152,6 +173,7 @@ struct State {
   ImgSlot histA, histB, outSlot;
   int curIdx = 0;
   uint64_t seqCounter = 0;
+  uint64_t localGen = 0;
   bool havePrev = false;
   uint64_t lastFrameNs = 0;
   double emaDtUs = 33333.0;
@@ -330,11 +352,11 @@ static void emitPerspectiveWarpBlit(VkCommandBuffer cmd, VkImage srcImg, VkImage
 }
 
 static void recordGenFrame() {
-  uint64_t gf = __atomic_add_fetch(&g_zfg_gen_frames, 1, __ATOMIC_RELAXED);
-  AkWarpSharedState* sh = __atomic_load_n(&g_shared, __ATOMIC_ACQUIRE);
+  uint64_t gf = ++g_st.localGen;
+  AkWarpSharedState* sh = getShm();
   if (sh) __atomic_add_fetch(&sh->gen_frames, 1, __ATOMIC_RELAXED);
   if (gf == 1 || (gf % 240) == 0) {
-    ZFG_LOG("Presented %llu generated/warped frames (%ux%u)", (unsigned long long)gf, g_st.width, g_st.height);
+    ZFG_LOG("Presented %llu generated/warped frames (%ux%u, shm=%d)", (unsigned long long)gf, g_st.width, g_st.height, sh != nullptr ? 1 : 0);
   }
 }
 
@@ -408,7 +430,7 @@ static bool initOnce(const HostInfo& host, bool needZfg) {
     if (!g_st.interp) { ZFG_LOG("ZeroFG Create failed (%d)", (int)st); return false; }
     g_st.zfgReady = true;
     g_st.width = 0; g_st.height = 0;
-    ZFG_LOG("ZeroFG v1.3.0 REAL Optical-Flow + WayneWarp Ready!");
+    ZFG_LOG("ZeroFG v1.3.0 + WayneWarp mmap Ready!");
   }
   return true;
 }

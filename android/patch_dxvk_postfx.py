@@ -429,7 +429,7 @@ vec3 akApplyRCAS(vec3 col, vec2 pos, ivec2 maxP, float sharp) {
     post_code = (
         anchor + NL +
         "  {" + NL +
-        "    ivec2 maxP = src_offset + src_extent - ivec2(1);" + NL +
+        "    ivec2 maxP = textureSize(s_image, 0) - ivec2(1);" + NL +
         "    vec2 wCoord = akReflex2Coord(coord, maxP);" + NL +
         "    vec3 col = akBilin(wCoord, maxP);" + NL +
         "    if (ak_upscaler == 1u) {" + NL +
@@ -507,3 +507,14 @@ vec3 akApplyRCAS(vec3 col, vec2 pos, ivec2 maxP, float sharp) {
     fs = fs.replace(anchor, post_code, 1)
     open(frag_p, "w").write(fs)
     print("OK [C] Patched DXVK blitter (texelFetch + dxvk_present_common.glsl)!")
+
+frag1_p = "src/dxvk/shaders/dxvk_present_frag.frag"
+if os.path.exists(frag1_p):
+    fs1 = open(frag1_p).read()
+    if "akSampleSGSR1" not in fs1 and anchor in fs1:
+        fs1 = fs1.replace("void main() {", real_shaders + NL + "void main() {", 1)
+        c_expr = "vec2(coord) + vec2(0.5)" if "ivec2 coord" in fs1 else "(vec2(src_offset) + gl_FragCoord.xy - vec2(dst_offset))"
+        post1 = post_code.replace("akReflex2Coord(coord,", "akReflex2Coord(" + c_expr + ",")
+        fs1 = fs1.replace(anchor, post1, 1)
+        open(frag1_p, "w").write(fs1)
+        print("OK [D] Patched 1:1 dxvk_present_frag.frag (Presets + ToneFX + Reflex 2 restored at 1:1 Res!)")
