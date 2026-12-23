@@ -855,7 +855,7 @@ public class ArkhamActivity extends SDLActivity {
         final LinearLayout panel;
         final LinearLayout contentArea;
         final NeonIconView[] tabIcons = new NeonIconView[5];
-        boolean isOpen = false;
+        boolean isOpen = false; if (SDLActivity.mSurface != null) SDLActivity.mSurface.requestFocus();
         int curTab = 0;
 
         int upscaler = 0, zerofg = 0, aaMode = 0, toneFx = 0, backend = 0, fgEngine = 0;
@@ -936,43 +936,49 @@ public class ArkhamActivity extends SDLActivity {
                 .withEndAction(() -> setVisibility(GONE)).start();
         }
 
-        boolean cmGod = false, cmCombat = false, cmGrapple = false, cmGadgets = false, cmBatmobile = false, cmCleanVfx = false, cmWalkCam = false;
+        boolean cmGod = false, cmCombat = false, cmGrapple = false, cmGadgets = false, cmBatmobile = false, cmCleanVfx = false, cmWalkCam = false, cmSaveConfirm = false;
         int cmSpeedIdx = 2;
-        String cmStatus = "Ready — commands apply live without touching save files";
+        String cmStatus = "Ready — tap any mod/cheat while in-game";
+
+        String getGameRootPath() {
+            SharedPreferences lp = act.getSharedPreferences("arkham_prefs", Context.MODE_PRIVATE);
+            return lp.getString("game_dir", "/storage/emulated/0/Download/1DM/Compressed/Batman-AK-SteamRIP.com/game");
+        }
 
         void ensureLiveCmdBind() {
             try {
-                SharedPreferences lp = act.getSharedPreferences("arkham_prefs", Context.MODE_PRIVATE);
-                String gdir = lp.getString("game_dir", "/storage/emulated/0/Download/1DM/Compressed/Batman-AK-SteamRIP.com/game");
-                java.io.File root = new java.io.File(gdir);
+                java.io.File root = new java.io.File(getGameRootPath());
                 if (!root.exists()) return;
                 String bindLine = ".Bindings=(Name=" + (char)34 + "F12" + (char)34 + ",Command=" + (char)34 + "exec ak_live.txt" + (char)34 + ")";
-                java.util.List<java.io.File> inis = new java.util.ArrayList<>();
-                java.io.File baseIni = new java.io.File(root, "BmGame/Config/BmInput.ini");
-                if (baseIni.exists()) inis.add(baseIni);
-                java.io.File dlcDir = new java.io.File(root, "DLC");
-                scanBmInputInis(dlcDir, inis, 0);
-                if (inis.size() <= 1) {
+
+                // Ensure Binaries/ak_live.txt exists upfront so UE3 FileSize() check succeeds
+                java.io.File binFile = new java.io.File(root, "Binaries/ak_live.txt");
+                if (binFile.getParentFile() != null) binFile.getParentFile().mkdirs();
+                if (!binFile.exists()) {
+                    java.io.FileWriter bfw = new java.io.FileWriter(binFile, false);
+                    bfw.write("" + (char)10);
+                    bfw.close();
+                }
+
+                // Scan ONLY DLC/**/BmInput.ini — NEVER touch base BmGame/Config/BmInput.ini and NEVER add [BmGame.RPlayerInput]!
+                java.util.List<java.io.File> dlcInis = new java.util.ArrayList<>();
+                scanBmInputInis(new java.io.File(root, "DLC"), dlcInis, 0);
+                if (dlcInis.isEmpty()) {
                     java.io.File modIni = new java.io.File(root, "DLC/356474/Content/BmGame/WayneTechLiveMods/Config/BmInput.ini");
                     modIni.getParentFile().mkdirs();
-                    if (!modIni.exists()) {
-                        java.io.FileWriter fw = new java.io.FileWriter(modIni, false);
-                        fw.write("[Engine.PlayerInput]" + (char)10 + bindLine + (char)10 + "[BmGame.RPlayerInput]" + (char)10 + bindLine + (char)10);
-                        fw.close();
-                    } else {
-                        inis.add(modIni);
-                    }
-                }
-                for (java.io.File f : inis) {
-                    try {
+                    java.io.FileWriter fw = new java.io.FileWriter(modIni, false);
+                    fw.write("[Engine.PlayerInput]" + (char)10 + bindLine + (char)10);
+                    fw.close();
+                } else {
+                    for (java.io.File f : dlcInis) {
                         byte[] raw = java.nio.file.Files.readAllBytes(f.toPath());
                         String txt = new String(raw, java.nio.charset.StandardCharsets.UTF_8);
                         if (!txt.contains("exec ak_live.txt")) {
                             java.io.FileWriter fw = new java.io.FileWriter(f, true);
-                            fw.write("" + (char)10 + "[Engine.PlayerInput]" + (char)10 + bindLine + (char)10 + "[BmGame.RPlayerInput]" + (char)10 + bindLine + (char)10);
+                            fw.write("" + (char)10 + bindLine + (char)10);
                             fw.close();
                         }
-                    } catch (Exception ignored) {}
+                    }
                 }
             } catch (Exception ignored) {}
         }
@@ -989,9 +995,6 @@ public class ArkhamActivity extends SDLActivity {
 
         void runUe3Cmd(String rawCmd, String label) {
             try {
-                java.io.File dir = new java.io.File("/sdcard/Download/ArkhamKnightRecomp");
-                dir.mkdirs();
-                java.io.File f = new java.io.File(dir, "ak_live.txt");
                 String[] parts = rawCmd.split("\\|");
                 StringBuilder sb = new StringBuilder();
                 for (String p : parts) {
@@ -999,12 +1002,34 @@ public class ArkhamActivity extends SDLActivity {
                     if (c.isEmpty() || c.equalsIgnoreCase("savegamehere")) continue;
                     sb.append(c).append((char)10);
                 }
-                java.io.FileWriter fw = new java.io.FileWriter(f, false);
-                fw.write(sb.toString());
-                fw.close();
+                if (cmSaveConfirm && label != null) {
+                    sb.append("savegamehere").append((char)10);
+                }
+                String payload = sb.toString();
+
+                java.io.File root = new java.io.File(getGameRootPath());
+                java.io.File[] targets = new java.io.File[]{
+                    new java.io.File(root, "Binaries/ak_live.txt"),
+                    new java.io.File(root, "Binaries/Win64/ak_live.txt"),
+                    new java.io.File("/sdcard/Download/ArkhamKnightRecomp/ak_live.txt")
+                };
+                for (java.io.File tf : targets) {
+                    try {
+                        if (tf.getParentFile() != null) tf.getParentFile().mkdirs();
+                        java.io.FileOutputStream fos = new java.io.FileOutputStream(tf, false);
+                        fos.write(payload.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                        fos.getFD().sync();
+                        fos.close();
+                    } catch (Exception ignored) {}
+                }
+
+                if (SDLActivity.mSurface != null) SDLActivity.mSurface.requestFocus();
                 ArkhamActivity.nativeSendKey(69, true);
-                postDelayed(() -> ArkhamActivity.nativeSendKey(69, false), 65);
-                if (label != null) cmStatus = "Applied: " + label;
+                postDelayed(() -> ArkhamActivity.nativeSendKey(69, false), 95);
+                if (label != null) {
+                    cmStatus = "Executed: " + label;
+                    android.widget.Toast.makeText(act, "Applied: " + label, android.widget.Toast.LENGTH_SHORT).show();
+                }
             } catch (Exception e) {
                 cmStatus = "Error: " + e.getMessage();
             }
@@ -1368,6 +1393,9 @@ public class ArkhamActivity extends SDLActivity {
             String[] oo = new String[]{"OFF", "ON"};
             int[] ovs = new int[]{0, 1};
 
+            addSection("BAT-SAVE ICON CONFIRMATION (SAVEGAMEHERE)");
+            addRow(oo, ovs, cmSaveConfirm ? 1 : 0, v -> { cmSaveConfirm = (v == 1); selectTab(3); });
+
             addSection("GOD MODE (INVINCIBLE)");
             addRow(oo, ovs, cmGod ? 1 : 0, v -> {
                 cmGod = (v == 1);
@@ -1459,7 +1487,7 @@ public class ArkhamActivity extends SDLActivity {
             et.setHintTextColor(0xFF64748B);
             et.setTextColor(0xFFE2E8F0);
             et.setTextSize(11);
-            et.setSingleLine(true);
+            et.setSingleLine(true); contentArea.setFocusable(true); contentArea.setFocusableInTouchMode(true);
             GradientDrawable ebg = new GradientDrawable();
             ebg.setColor(0xFF0A1424);
             ebg.setStroke(dp(1), 0x6638BDF8);

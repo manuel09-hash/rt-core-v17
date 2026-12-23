@@ -622,7 +622,7 @@ static int call_known_function(CPU *c, uint64_t target) {
         uint64_t _rt0 = (_nrt > 0u && c->r8) ? rd64(c->r8) : 0ull;
         uint64_t _dsv = c->r9;
         if (_nrt >= 2u && _rt0 != 0ull) g_ak_seen_color_pass = 1;
-        g_ak_in_shadow_pass = (g_ak_seen_color_pass && _rt0 == 0ull && _dsv != 0ull) ? 1 : 0;
+        g_ak_in_shadow_pass = 0; /* handled cleanly via UE3 scale set DynamicShadows */
     }
     if (function->shim == T_ID3D11DeviceContext_PSSetShader) {
         AkRainCtx *_rc = ak_get_rain_ctx(c->rcx);
