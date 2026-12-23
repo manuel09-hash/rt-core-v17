@@ -36,7 +36,7 @@ public class ArkhamActivity extends SDLActivity {
     public static native void nativeSendKey(int scancode, boolean down);
     public static native long nativeGetPresentFrames();
     public static native void nativeSetReflexParams(int mode, int extra, float strength, float drawAhead, float shield, int edgeFill, int invertY);
-    static java.nio.MappedByteBuffer sWarpShm = null;
+    static java.nio.MappedByteBuffer sWarpShm = null; static long lastGenFrames = 0L;
 
     private OverlayView overlay;
     private BatSidebar sidebar;
