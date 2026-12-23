@@ -855,7 +855,7 @@ public class ArkhamActivity extends SDLActivity {
         final LinearLayout panel;
         final LinearLayout contentArea;
         final NeonIconView[] tabIcons = new NeonIconView[5];
-        boolean isOpen = false; if (SDLActivity.mSurface != null) SDLActivity.mSurface.requestFocus();
+        boolean isOpen = false;
         int curTab = 0;
 
         int upscaler = 0, zerofg = 0, aaMode = 0, toneFx = 0, backend = 0, fgEngine = 0;
@@ -931,7 +931,7 @@ public class ArkhamActivity extends SDLActivity {
         }
 
         void close() {
-            isOpen = false;
+            isOpen = false; android.view.View _cf = act.getCurrentFocus(); if (_cf instanceof android.widget.EditText) _cf.clearFocus();
             panel.animate().translationX(-panel.getWidth() - 60).setDuration(150)
                 .withEndAction(() -> setVisibility(GONE)).start();
         }
@@ -1023,7 +1023,7 @@ public class ArkhamActivity extends SDLActivity {
                     } catch (Exception ignored) {}
                 }
 
-                if (SDLActivity.mSurface != null) SDLActivity.mSurface.requestFocus();
+                android.view.View _cf = act.getCurrentFocus(); if (_cf instanceof android.widget.EditText) _cf.clearFocus();
                 ArkhamActivity.nativeSendKey(69, true);
                 postDelayed(() -> ArkhamActivity.nativeSendKey(69, false), 95);
                 if (label != null) {
