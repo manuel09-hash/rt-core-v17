@@ -52,6 +52,7 @@ if os.path.exists(p000):
         fast = (
             slow + chr(10) +
             "void F_140002eb0(CPU *c) {" + chr(10) +
+            "    if (__builtin_expect(!c->rcx, 0)) { c->rax = 0; c->rsp += 8; return; }" + chr(10) +
             "    uint32_t prev = __atomic_fetch_add((uint32_t *)(uintptr_t)(c->rcx + 8ull), 0xffffffffu, __ATOMIC_ACQ_REL);" + chr(10) +
             "    if (__builtin_expect(prev != 1u, 1)) { c->rax = (uint64_t)(prev - 1u); c->rsp += 8; return; }" + chr(10) +
             "    F_140002eb0_destroy(c);" + chr(10) +
@@ -62,10 +63,28 @@ if os.path.exists(p000):
         patched.append("code_0000")
         print("✅ Patched code_0000.c (F_140002eb0 Release LSE fast-path)")
 
-# 2. code_0006.c: SwitchToThread backoff + F_14007c840 native ARM64
+# 2. code_0006.c: Lock-free FEventWin::Trigger (F_14007c6e0), Wait (F_14007c700), & F_14007c840
 p006 = os.path.join(src_dir, "code_0006.c")
 if os.path.exists(p006):
     s = open(p006).read()
+    if "void F_14007c6e0(CPU *c) {" in s:
+        s = replace_fn(s, "F_14007c6e0",
+            "void F_14007c6e0(CPU *c) {" + chr(10) +
+            "    c->rcx = rd64(c->rcx + 0x10ull);" + chr(10) +
+            "    c->rsp -= 0x20ull;" + chr(10) +
+            "    I_kernel32_dll_SetEvent(c);" + chr(10) +
+            "    c->rsp += 0x28ull;" + chr(10) +
+            "}")
+    if "void F_14007c700(CPU *c) {" in s:
+        s = replace_fn(s, "F_14007c700",
+            "void F_14007c700(CPU *c) {" + chr(10) +
+            "    c->rcx = rd64(c->rcx + 0x10ull);" + chr(10) +
+            "    c->rsp -= 0x30ull;" + chr(10) +
+            "    I_kernel32_dll_WaitForSingleObject(c);" + chr(10) +
+            "    c->rsp += 0x38ull;" + chr(10) +
+            "    c->rcx = ((uint32_t)c->rax == 0u) ? 1ull : 0ull;" + chr(10) +
+            "    c->rax = c->rcx;" + chr(10) +
+            "}")
     if "void F_14007c840(CPU *c) {" in s:
         s = replace_fn(s, "F_14007c840",
             "void F_14007c840(CPU *c) {" + chr(10) +
@@ -73,13 +92,11 @@ if os.path.exists(p006):
             "    if (v == 0) wr32(c->rcx + 0x24ull, 1u);" + chr(10) +
             "    c->rax = v; c->rsp += 8;" + chr(10) +
             "}")
-    if "I_kernel32_dll_SwitchToThread" in s and "usleep" not in s:
-        s = s.replace("I_kernel32_dll_SwitchToThread(c);", "{ extern int usleep(unsigned); usleep(30); }")
     open(p006, "w").write(s)
     patched.append("code_0006")
-    print("✅ Patched code_0006.c (F_14007c840 native ARM64)")
+    print("✅ Patched code_0006.c (FEventWin Trigger/Wait + F_14007c840)")
 
-# 3. code_0066.c: F_1405d7300 (#01 X-Ray worker dispatch — zero PUSHL/POPL stack barriers)
+# 3. code_0066.c: F_1405d7300 (#01 X-Ray worker dispatch)
 p066 = os.path.join(src_dir, "code_0066.c")
 if os.path.exists(p066):
     s = open(p066).read()
@@ -140,7 +157,7 @@ if os.path.exists(p192):
     patched.append("code_0192")
     print("✅ Patched code_0192.c (Native ARM64 128-bit SList Pop & Push)")
 
-# 5. code_0200.c: Native ARM64 Constant-Buffer Fast-Commit (F_141092940 — eliminates ~20,000 COM calls/frame!)
+# 5. code_0200.c: Native ARM64 Constant-Buffer Fast-Commit (F_141092940, callee-saved regs preserved)
 p200 = os.path.join(src_dir, "code_0200.c")
 if os.path.exists(p200):
     s = open(p200).read()
@@ -149,6 +166,7 @@ if os.path.exists(p200):
             "void F_141092940(CPU *c) {" + chr(10) +
             "    uint64_t self = c->rcx, rhi = c->rdx, orig_rsp = c->rsp;" + chr(10) +
             "    if (rd32(self + 0x64ull) == 0u) { c->rax = 0; c->rsp = orig_rsp + 8ull; return; }" + chr(10) +
+            "    uint64_t s_rbx = c->rbx, s_rbp = c->rbp, s_rsi = c->rsi, s_rdi = c->rdi;" + chr(10) +
             "    uint32_t total_sz = rd32(self + 0x70ull);" + chr(10) +
             "    uint32_t stride   = rd32(self + 0x5cull);" + chr(10) +
             "    uint32_t sub_idx  = (total_sz - 1u) / stride;" + chr(10) +
@@ -173,38 +191,43 @@ if os.path.exists(p200):
             "    call_ind(c, rd64(rd64(ctx) + 0x78ull));" + chr(10) +
             "    *(uint32_t *)(uintptr_t)(self + 0x64ull) = 0u;" + chr(10) +
             "    *(uint32_t *)(uintptr_t)(self + 0x70ull) = 0u;" + chr(10) +
+            "    c->rbx = s_rbx; c->rbp = s_rbp; c->rsi = s_rsi; c->rdi = s_rdi;" + chr(10) +
             "    c->rax = 1; c->rsp = orig_rsp + 8ull;" + chr(10) +
             "}")
     open(p200, "w").write(s)
     patched.append("code_0200")
     print("✅ Patched code_0200.c (F_141092940 Native ARM64 ConstantBuffer Fast-Commit)")
 
-# 6. code_0205.c: Native libz.so + Barrier-Free 7,982-line LZO1X (F_1410f64b0)
+# 6. code_0205.c: Proven 5-arg Native Zlib (F_141104480) + Real Adler32 (F_141108660) + Barrier-Free 7,982-line LZO1X (F_1410f64b0)!
 p205 = os.path.join(src_dir, "code_0205.c")
 if os.path.exists(p205):
-    s = open(p205).read()
-    decls = (
-        "extern int rt_zlib_uncompress_wb(uint64_t dst, uint64_t dstLenPtr, uint64_t src, uint32_t srcLen);" + chr(10) +
-        "extern uint32_t rt_zlib_adler32(uint32_t adler, uint64_t buf, uint32_t len);" + chr(10)
+    t = open(p205).read()
+    HDR = (
+        "extern int rt_zlib_uncompress_wb(uint64_t, uint64_t, uint64_t, uint32_t, int);" + chr(10) +
+        "extern uint32_t rt_zlib_adler32(uint32_t, uint64_t, uint32_t);" + chr(10)
     )
-    if "rt_zlib_uncompress_wb" not in s:
-        inc_end = s.rfind("#include")
-        nl_pos = s.find(chr(10), inc_end)
-        s = s[:nl_pos+1] + decls + s[nl_pos+1:]
-    if "void F_141104480(CPU *c) {" in s:
-        s = replace_fn(s, "F_141104480",
-            "void F_141104480(CPU *c) { c->rax = (uint32_t)rt_zlib_uncompress_wb(c->rcx, c->rdx, c->r8, (uint32_t)c->r9); c->rsp += 8; }")
-    if "void F_1411043d0(CPU *c) {" in s:
-        s = replace_fn(s, "F_1411043d0",
-            "void F_1411043d0(CPU *c) { c->rax = (uint32_t)rt_zlib_uncompress_wb(c->rcx, c->rdx, c->r8, (uint32_t)c->r9); c->rsp += 8; }")
-    if "void F_141108930(CPU *c) {" in s:
-        s = replace_fn(s, "F_141108930",
-            "void F_141108930(CPU *c) { c->rax = rt_zlib_adler32((uint32_t)c->rcx, c->rdx, (uint32_t)c->r8); c->rsp += 8; }")
-    if "void F_1410f64b0(CPU *c) {" in s and "ak_nt_wr8" not in s:
-        s = strip_write_barriers_in_fn(s, "F_1410f64b0", True)
-    open(p205, "w").write(s)
+    WRAP_UNCOMP = (
+        "void F_141104480(CPU *c) {" + chr(10) +
+        "    uint32_t orig_cap = rd32(c->rdx);" + chr(10) +
+        "    int rc = rt_zlib_uncompress_wb(c->rcx, c->rdx, c->r8, (uint32_t)c->r9, 15);" + chr(10) +
+        "    if (rc == 0) { c->rax = 0ull; c->rsp += 8ull; return; }" + chr(10) +
+        "    wr32(c->rdx, orig_cap);" + chr(10) +
+        "    F_141104480_orig(c);" + chr(10) +
+        "}"
+    )
+    if "F_141104480_orig" not in t and "void F_141104480(CPU *c) {" in t:
+        t = t.replace("void F_141104480(CPU *c) {", HDR + "static void F_141104480_orig(CPU *c) {", 1)
+        nx = t.find(chr(10) + "void F_", t.find("static void F_141104480_orig(CPU *c) {") + 20)
+        assert nx > 0
+        t = t[:nx] + chr(10) + WRAP_UNCOMP + chr(10) + t[nx:]
+    if "void F_141108660(CPU *c) {" in t:
+        t = replace_fn(t, "F_141108660",
+            "void F_141108660(CPU *c) { c->rax = (uint64_t)rt_zlib_adler32((uint32_t)c->rcx, c->rdx, (uint32_t)c->r8); c->rsp += 8ull; }")
+    if "void F_1410f64b0(CPU *c) {" in t and "ak_nt_wr8" not in t:
+        t = strip_write_barriers_in_fn(t, "F_1410f64b0", True)
+    open(p205, "w").write(t)
     patched.append("code_0205")
-    print("✅ Patched code_0205.c (Native Zlib + Barrier-Free 7,982-line LZO1X)")
+    print("✅ Patched code_0205.c (Proven 5-arg Zlib + Real F_141108660 Adler32 + Barrier-Free 7,982-line LZO1X!)")
 
 # 7. code_0206.c: Native ARM64 64-bit LZ4_decompress_fast (F_14110c530)
 p206 = os.path.join(src_dir, "code_0206.c")
