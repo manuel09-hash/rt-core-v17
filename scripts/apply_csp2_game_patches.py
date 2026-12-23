@@ -3,6 +3,30 @@ import os, sys
 src_dir = sys.argv[-1] if len(sys.argv) > 1 else "ak_src"
 patched = []
 
+# 0. code_0000.c: Lock-free ARMv8.4 LSE fast-path on F_140002eb0 (13.0% CPU Release hotspot)
+p000 = os.path.join(src_dir, "code_0000.c")
+if os.path.exists(p000):
+    t = open(p000).read()
+    FAST_REL = """void F_140002eb0(CPU *c) {
+    uint32_t *_pref = (uint32_t *)(uintptr_t)(c->rcx + 8ull);
+    uint32_t _cur = __atomic_load_n(_pref, __ATOMIC_RELAXED);
+    while (__builtin_expect(_cur > 1u, 1)) {
+        if (__builtin_expect(__atomic_compare_exchange_n(_pref, &_cur, _cur - 1u, 1, __ATOMIC_RELEASE, __ATOMIC_RELAXED), 1)) {
+            c->rax = (uint64_t)(_cur - 1u);
+            c->rsp += 8ull;
+            return;
+        }
+    }
+    F_140002eb0_slow(c);
+}"""
+    if "F_140002eb0_slow" not in t and "void F_140002eb0(CPU *c) {" in t:
+        t = t.replace("void F_140002eb0(CPU *c) {", "static void F_140002eb0_slow(CPU *c) {", 1)
+        nx = t.find(chr(10) + "void F_", t.find("static void F_140002eb0_slow(CPU *c) {") + 20)
+        assert nx > 0
+        t = t[:nx] + chr(10) + FAST_REL + chr(10) + t[nx:]
+    open(p000, "w").write(t)
+    patched.append("code_0000")
+
 # 1. code_0006.c: Lock-free FEventWin::Trigger & FEventWin::Wait
 p006 = os.path.join(src_dir, "code_0006.c")
 if os.path.exists(p006):
@@ -32,12 +56,12 @@ if os.path.exists(p006):
     open(p006, "w").write(t)
     patched.append("code_0006")
 
-# 2. code_0106.c: Keep pure stock F_140831200 (octree/light attach) & list in manifest to purge stale cached .o!
+# 2. code_0106.c: Keep pure stock F_140831200
 p106 = os.path.join(src_dir, "code_0106.c")
 if os.path.exists(p106):
     patched.append("code_0106")
 
-# 3. code_0205.c: Native Android libz.so uncompress (F_141104480) + adler32 (F_141108660)
+# 3. code_0205.c: Native Android libz.so uncompress + adler32
 p205 = os.path.join(src_dir, "code_0205.c")
 if os.path.exists(p205):
     t = open(p205).read()
@@ -81,4 +105,4 @@ if os.path.exists(p276):
 manifest = os.path.join(src_dir, "patched_manifest.txt")
 open(manifest, "w").write(chr(10).join(patched) + chr(10))
 print("PATCHED MANIFEST:", patched)
-assert len(patched) == 4, f"Expected 4 entries, got {patched}"
+assert len(patched) == 5, f"Expected 5 entries, got {patched}"

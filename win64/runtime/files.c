@@ -435,6 +435,18 @@ static int fd_of(uint64_t handle, HObj **object_out) {
 
 // CreateFile(name, access, share, sec, disposition, flags, template)
 static int ak_is_ro_ini(const char *p) { if (!p) return 0; const char *base = p; for (const char *q = p; *q; q++) if (*q == '/' || *q == 92) base = q + 1; const char *t = "bmsystemsettings.ini"; for (int i = 0; ; i++) {  unsigned char a = (unsigned char)base[i], b = (unsigned char)t[i];  if (a >= 'A' && a <= 'Z') a += 32;  if (a != b) return 0;  if (!b) return 1; }}
+static int ak_is_live_cmd(const char *p) {
+    if (!p) return 0;
+    const char *base = p;
+    for (const char *q = p; *q; q++) if (*q == '/' || *q == 92) base = q + 1;
+    const char *t = "ak_live.txt";
+    for (int i = 0; ; i++) {
+        unsigned char a = (unsigned char)base[i], b = (unsigned char)t[i];
+        if (a >= 'A' && a <= 'Z') a += 32;
+        if (a != b) return 0;
+        if (!b) return 1;
+    }
+}
 static void create_file(CPU *c, int wide) {
     char *win = arg_str(A0, wide);
     uint32_t access = (uint32_t)A1;
@@ -443,6 +455,8 @@ static void create_file(CPU *c, int wide) {
     char *host = NULL;
     if (win && !strncmp(win, "\\\\.\\", 4) && strcasecmp(win, "\\\\.\\NUL"))
         set_last_error(ERR_FILE_NOT_FOUND);   // devices
+    else if (ak_is_live_cmd(win))
+        host = strdup("/sdcard/Download/ArkhamKnightRecomp/ak_live.txt");
     else
         host = host_path(win);
     if (!host) {

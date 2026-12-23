@@ -800,7 +800,7 @@ public class ArkhamActivity extends SDLActivity {
             float w = getWidth(), h = getHeight();
             float cx = w * 0.5f, cy = h * 0.5f, r = Math.min(w, h) * 0.30f;
             int col = active ? 0xFF38BDF8 : 0xFF64748B;
-            if (kind == 3 && active) col = 0xFF38BDF8;
+            if (kind == 4 && active) col = 0xFF38BDF8;
             p.setColor(col);
             p.setStrokeWidth(Math.max(3.5f, w * 0.055f));
             if (active) {
@@ -833,6 +833,11 @@ public class ArkhamActivity extends SDLActivity {
                 cv.drawCircle(cx + r*0.40f, cy - r*0.12f, r*0.12f, p);
                 cv.drawCircle(cx + r*0.68f, cy + r*0.14f, r*0.12f, p);
                 p.setStyle(Paint.Style.STROKE);
+            } else if (kind == 3) {
+                // Futuristic Neon Wrench Icon (Cheats & Mods)
+                cv.drawArc(new android.graphics.RectF(cx + r*0.05f, cy - r*1.05f, cx + r*1.05f, cy - r*0.05f), 35f, 270f, false, p);
+                cv.drawLine(cx + r*0.22f, cy - r*0.22f, cx - r*0.88f, cy + r*0.88f, p);
+                cv.drawCircle(cx - r*0.88f, cy + r*0.88f, r*0.16f, p);
             } else {
                 // Classic Power Icon: Open Circle + Top Middle Vertical Line
                 cv.drawArc(new android.graphics.RectF(cx - r*0.95f, cy - r*0.95f, cx + r*0.95f, cy + r*0.95f), -58f, 296f, false, p);
@@ -849,7 +854,7 @@ public class ArkhamActivity extends SDLActivity {
         final View scrim;
         final LinearLayout panel;
         final LinearLayout contentArea;
-        final NeonIconView[] tabIcons = new NeonIconView[4];
+        final NeonIconView[] tabIcons = new NeonIconView[5];
         boolean isOpen = false;
         int curTab = 0;
 
@@ -887,12 +892,13 @@ public class ArkhamActivity extends SDLActivity {
             rail.setGravity(Gravity.CENTER_HORIZONTAL);
             rail.setBackgroundColor(0xFF040914);
             rail.setPadding(dp(4), dp(14), dp(4), dp(14));
-            for (int i = 0; i < 4; i++) {
+            ensureLiveCmdBind();
+            for (int i = 0; i < 5; i++) {
                 final int idx = i;
                 tabIcons[i] = new NeonIconView(a, i);
                 tabIcons[i].setOnClickListener(v -> selectTab(idx));
-                LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(46), dp(46));
-                ilp.bottomMargin = dp(10);
+                LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(42), dp(42));
+                ilp.bottomMargin = dp(8);
                 rail.addView(tabIcons[i], ilp);
             }
             panel.addView(rail, new LinearLayout.LayoutParams(dp(56), LayoutParams.MATCH_PARENT));
@@ -930,13 +936,88 @@ public class ArkhamActivity extends SDLActivity {
                 .withEndAction(() -> setVisibility(GONE)).start();
         }
 
+        boolean cmGod = false, cmCombat = false, cmGrapple = false, cmGadgets = false, cmBatmobile = false, cmCleanVfx = false, cmWalkCam = false;
+        int cmSpeedIdx = 2;
+        String cmStatus = "Ready — commands apply live without touching save files";
+
+        void ensureLiveCmdBind() {
+            try {
+                SharedPreferences lp = act.getSharedPreferences("arkham_prefs", Context.MODE_PRIVATE);
+                String gdir = lp.getString("game_dir", "/storage/emulated/0/Download/1DM/Compressed/Batman-AK-SteamRIP.com/game");
+                java.io.File root = new java.io.File(gdir);
+                if (!root.exists()) return;
+                String bindLine = ".Bindings=(Name=" + (char)34 + "F12" + (char)34 + ",Command=" + (char)34 + "exec ak_live.txt" + (char)34 + ")";
+                java.util.List<java.io.File> inis = new java.util.ArrayList<>();
+                java.io.File baseIni = new java.io.File(root, "BmGame/Config/BmInput.ini");
+                if (baseIni.exists()) inis.add(baseIni);
+                java.io.File dlcDir = new java.io.File(root, "DLC");
+                scanBmInputInis(dlcDir, inis, 0);
+                if (inis.size() <= 1) {
+                    java.io.File modIni = new java.io.File(root, "DLC/356474/Content/BmGame/WayneTechLiveMods/Config/BmInput.ini");
+                    modIni.getParentFile().mkdirs();
+                    if (!modIni.exists()) {
+                        java.io.FileWriter fw = new java.io.FileWriter(modIni, false);
+                        fw.write("[Engine.PlayerInput]" + (char)10 + bindLine + (char)10 + "[BmGame.RPlayerInput]" + (char)10 + bindLine + (char)10);
+                        fw.close();
+                    } else {
+                        inis.add(modIni);
+                    }
+                }
+                for (java.io.File f : inis) {
+                    try {
+                        byte[] raw = java.nio.file.Files.readAllBytes(f.toPath());
+                        String txt = new String(raw, java.nio.charset.StandardCharsets.UTF_8);
+                        if (!txt.contains("exec ak_live.txt")) {
+                            java.io.FileWriter fw = new java.io.FileWriter(f, true);
+                            fw.write("" + (char)10 + "[Engine.PlayerInput]" + (char)10 + bindLine + (char)10 + "[BmGame.RPlayerInput]" + (char)10 + bindLine + (char)10);
+                            fw.close();
+                        }
+                    } catch (Exception ignored) {}
+                }
+            } catch (Exception ignored) {}
+        }
+
+        void scanBmInputInis(java.io.File dir, java.util.List<java.io.File> out, int depth) {
+            if (dir == null || !dir.exists() || depth > 7) return;
+            java.io.File[] list = dir.listFiles();
+            if (list == null) return;
+            for (java.io.File f : list) {
+                if (f.isDirectory()) scanBmInputInis(f, out, depth + 1);
+                else if (f.getName().equalsIgnoreCase("BmInput.ini")) out.add(f);
+            }
+        }
+
+        void runUe3Cmd(String rawCmd, String label) {
+            try {
+                java.io.File dir = new java.io.File("/sdcard/Download/ArkhamKnightRecomp");
+                dir.mkdirs();
+                java.io.File f = new java.io.File(dir, "ak_live.txt");
+                String[] parts = rawCmd.split("\\|");
+                StringBuilder sb = new StringBuilder();
+                for (String p : parts) {
+                    String c = p.trim();
+                    if (c.isEmpty() || c.equalsIgnoreCase("savegamehere")) continue;
+                    sb.append(c).append((char)10);
+                }
+                java.io.FileWriter fw = new java.io.FileWriter(f, false);
+                fw.write(sb.toString());
+                fw.close();
+                ArkhamActivity.nativeSendKey(69, true);
+                postDelayed(() -> ArkhamActivity.nativeSendKey(69, false), 65);
+                if (label != null) cmStatus = "Applied: " + label;
+            } catch (Exception e) {
+                cmStatus = "Error: " + e.getMessage();
+            }
+        }
+
         void selectTab(int t) {
             curTab = t;
-            for (int i = 0; i < 4; i++) tabIcons[i].setActive(i == t);
+            for (int i = 0; i < 5; i++) tabIcons[i].setActive(i == t);
             contentArea.removeAllViews();
             if (t == 0) buildDisplayTab();
             else if (t == 1) buildPerfTab();
             else if (t == 2) buildControlsTab();
+            else if (t == 3) buildCheatsModsTab();
             else buildPowerTab();
         }
 
@@ -1154,37 +1235,84 @@ public class ArkhamActivity extends SDLActivity {
             int[] onOffVals = new int[]{0,1};
 
             addSection("SHADOWS QUALITY (CPU HEAVY)");
-            addRow(tierNames, tierVals, engShadows, v -> { engShadows = v; saveEngineCfg(); });
+            addRow(tierNames, tierVals, engShadows, v -> {
+                engShadows = v; saveEngineCfg();
+                if (v == 0) runUe3Cmd("scale set DynamicShadows false | set Engine.LightComponent CastDynamicShadows false", null);
+                else {
+                    int sres = (v == 1) ? 256 : (v == 2) ? 512 : (v == 3) ? 1024 : 2048;
+                    runUe3Cmd("scale set DynamicShadows true | set Engine.LightComponent CastDynamicShadows true | scale set MaxShadowResolution " + sres, null);
+                }
+            });
 
             addSection("WORLD LOD & DRAW DISTANCE (CPU HEAVY)");
-            addRow(tierNames, tierVals, engLod, v -> { engLod = v; saveEngineCfg(); });
+            addRow(tierNames, tierVals, engLod, v -> {
+                engLod = v; saveEngineCfg();
+                String dsc = (v == 0) ? "0.35" : (v == 1) ? "0.55" : (v == 2) ? "0.80" : (v == 3) ? "1.0" : "1.35";
+                int skb = (v == 0) ? 3 : (v == 1) ? 2 : (v == 2) ? 1 : (v == 3) ? 0 : -1;
+                int mlod = (v <= 0) ? 2 : (v == 1) ? 1 : 0;
+                runUe3Cmd("scale set MaxDrawDistanceScale " + dsc + " | scale set SkeletalMeshLODBias " + skb + " | set Engine.SkeletalMeshComponent MinLodModel " + mlod, null);
+            });
 
             addSection("LIGHTING QUALITY");
-            addRow(tierNames, tierVals, engLighting, v -> { engLighting = v; saveEngineCfg(); });
+            addRow(tierNames, tierVals, engLighting, v -> {
+                engLighting = v; saveEngineCfg();
+                if (v == 0) runUe3Cmd("scale set DynamicLights false | scale set LightEnvironmentShadows false", null);
+                else if (v == 1) runUe3Cmd("scale set DynamicLights true | scale set LightEnvironmentShadows false", null);
+                else runUe3Cmd("scale set DynamicLights true | scale set LightEnvironmentShadows true", null);
+            });
 
             addSection("PARTICLES & CLOTH (COMBAT / CAPE)");
-            addRow(tierNames, tierVals, engParticles, v -> { engParticles = v; saveEngineCfg(); });
+            addRow(tierNames, tierVals, engParticles, v -> {
+                engParticles = v; saveEngineCfg();
+                if (v == 0) runUe3Cmd("set Engine.ParticleSystemComponent bSuppressSpawning true | set Engine.SkeletalMesh ClothWindStrengthScale 0", null);
+                else if (v == 1) runUe3Cmd("set Engine.ParticleSystemComponent bSuppressSpawning false | set Engine.SkeletalMesh ClothWindStrengthScale 0", null);
+                else runUe3Cmd("set Engine.ParticleSystemComponent bSuppressSpawning false | set Engine.SkeletalMesh ClothWindStrengthScale 1", null);
+            });
 
-            addSection("RAIN FX (DIRECT LIVE INTERCEPT)");
-            addRow(onOffNames, onOffVals, fxRain, v -> { fxRain = v; saveEngineCfg(); });
+            addSection("RAIN FX (LIVE RRAINCOMPONENT INTERCEPT)");
+            addRow(onOffNames, onOffVals, fxRain, v -> {
+                fxRain = v; saveEngineCfg();
+                if (v == 0) runUe3Cmd("set Engine.RRainComponent bHidden true | set Engine.RRainComponent ParticleCount 0 | set Engine.RRainComponent CameraCullingDistance 1 | set Engine.RRainComponent RockRainSettings.Density 0 | set Engine.RainMapComponent bHidden 1 | set SnowMapComponent bHidden true", null);
+                else runUe3Cmd("set Engine.RRainComponent bHidden false | set Engine.RRainComponent ParticleCount 2500 | set Engine.RRainComponent CameraCullingDistance 6000 | set Engine.RRainComponent RockRainSettings.Density 1 | set Engine.RainMapComponent bHidden 0", null);
+            });
 
             addSection("VOLUMETRIC & FOG");
-            addRow(onOffNames, onOffVals, fxFog, v -> { fxFog = v; saveEngineCfg(); });
+            addRow(onOffNames, onOffVals, fxFog, v -> {
+                fxFog = v; saveEngineCfg();
+                if (v == 0) runUe3Cmd("set Engine.ExponentialHeightFogComponent bEnabled false | set Engine.HeightFogComponent bEnabled false | scale set FogVolumes false", null);
+                else runUe3Cmd("set Engine.ExponentialHeightFogComponent bEnabled true | set Engine.HeightFogComponent bEnabled true | scale set FogVolumes true", null);
+            });
 
             addSection("AMBIENT OCCLUSION (AO)");
-            addRow(onOffNames, onOffVals, fxAo, v -> { fxAo = v; saveEngineCfg(); });
+            addRow(onOffNames, onOffVals, fxAo, v -> {
+                fxAo = v; saveEngineCfg();
+                runUe3Cmd(v == 0 ? "scale set AmbientOcclusion false" : "scale set AmbientOcclusion true", null);
+            });
 
             addSection("BLOOM");
-            addRow(onOffNames, onOffVals, fxBloom, v -> { fxBloom = v; saveEngineCfg(); });
+            addRow(onOffNames, onOffVals, fxBloom, v -> {
+                fxBloom = v; saveEngineCfg();
+                runUe3Cmd(v == 0 ? "scale set Bloom false | set Engine.PostProcessVolume Settings.bEnableBloom false" : "scale set Bloom true | set Engine.PostProcessVolume Settings.bEnableBloom true", null);
+            });
 
             addSection("DEPTH OF FIELD (DOF)");
-            addRow(onOffNames, onOffVals, fxDof, v -> { fxDof = v; saveEngineCfg(); });
+            addRow(onOffNames, onOffVals, fxDof, v -> {
+                fxDof = v; saveEngineCfg();
+                runUe3Cmd(v == 0 ? "set BmGame.R3rdPersonCamera Debug_TurnOffZoomDof 1" : "set BmGame.R3rdPersonCamera Debug_TurnOffZoomDof 0", null);
+            });
 
             addSection("MOTION BLUR");
-            addRow(onOffNames, onOffVals, fxMblur, v -> { fxMblur = v; saveEngineCfg(); });
+            addRow(onOffNames, onOffVals, fxMblur, v -> {
+                fxMblur = v; saveEngineCfg();
+                runUe3Cmd(v == 0 ? "scale set MotionBlur false" : "scale set MotionBlur true", null);
+            });
 
-            addSection("LENS FLARES & DISTORTION");
-            addRow(onOffNames, onOffVals, fxPost, v -> { fxPost = v; saveEngineCfg(); });
+            addSection("WORLD POSTFX & LENS FLARES");
+            addRow(onOffNames, onOffVals, fxPost, v -> {
+                fxPost = v; saveEngineCfg();
+                if (v == 0) runUe3Cmd("set Engine.PostProcessEffect bUseWorldSettings false | set Materialeffect bShowInGame false | set PostProcessVolume bEnabled false | set Engine.PostProcessEffect bShowInGame true | set Engine.PostProcessEffect bAffectsLightingOnly false", null);
+                else runUe3Cmd("set Engine.PostProcessEffect bUseWorldSettings true | set Materialeffect bShowInGame true | set PostProcessVolume bEnabled true | set Engine.PostProcessEffect bShowInGame true | set Engine.PostProcessEffect bAffectsLightingOnly false", null);
+            });
 
             addSection("UPSCALER (NORMAL PHONES)");
             addRow(new String[]{"Off", "SGSR 1.0", "FSR 1.0", "NIS"}, new int[]{0,1,2,3}, upscaler, v -> upscaler = v);
@@ -1220,6 +1348,138 @@ public class ArkhamActivity extends SDLActivity {
             LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
             rlp.topMargin = dp(8);
             contentArea.addView(bRes, rlp);
+        }
+
+        void addActionBtn(String label, boolean hi, Runnable actRun) {
+            TextView b = makeChip(label, hi, v -> { actRun.run(); selectTab(3); });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+            lp.topMargin = dp(4);
+            contentArea.addView(b, lp);
+        }
+
+        void buildCheatsModsTab() {
+            addTitle("CHEATS & MODS", "Live UE3 Gameplay Mods & Console (100% Save-Safe)");
+            TextView st = new TextView(act);
+            st.setText(cmStatus);
+            st.setTextColor(0xFF34D399);
+            st.setTextSize(10);
+            contentArea.addView(st);
+
+            String[] oo = new String[]{"OFF", "ON"};
+            int[] ovs = new int[]{0, 1};
+
+            addSection("GOD MODE (INVINCIBLE)");
+            addRow(oo, ovs, cmGod ? 1 : 0, v -> {
+                cmGod = (v == 1);
+                runUe3Cmd(cmGod ? "set engine.playercontroller bgodmode true" : "set engine.playercontroller bgodmode false", "God Mode " + (cmGod ? "ON" : "OFF"));
+                selectTab(3);
+            });
+
+            addSection("LETHAL / ONE-HIT COMBAT & INSTANT TAKEDOWN");
+            addRow(oo, ovs, cmCombat ? 1 : 0, v -> {
+                cmCombat = (v == 1);
+                if (cmCombat) {
+                    runUe3Cmd("set BmGame.RPawnPlayerCombat bIncreasedCombatPower true | set BmGame.RPersistentDebugData Debug_Combat_CanAlwaysTakedown 1 | set BmGame.RBMPawnAI bBatarangCanKill true | set BmGame.RCombatMove_BatmanCounter bShouldKill true | set BmScript.RSpecialMoveConfig_ShockwaveLand bTriggerSecondaryShockwave true | set BmGame.RPawnPlayerCombat bCanDoComboTakedownOnPredator true | set BmGame.RDestructibleProp_FractureWall IsTakeDownWall 1", "Lethal Combat ON");
+                } else {
+                    runUe3Cmd("set BmGame.RPawnPlayerCombat bIncreasedCombatPower false | set BmGame.RPersistentDebugData Debug_Combat_CanAlwaysTakedown 0 | set BmGame.RBMPawnAI bBatarangCanKill false | set BmGame.RCombatMove_BatmanCounter bShouldKill false", "Lethal Combat OFF");
+                }
+                selectTab(3);
+            });
+
+            addSection("INFINITE GRAPPLE RANGE & FAST GLIDE");
+            addRow(oo, ovs, cmGrapple ? 1 : 0, v -> {
+                cmGrapple = (v == 1);
+                if (cmGrapple) runUe3Cmd("set bmgame.rlevelvolume overridebatclawrange 999999999 | set bmgame.rgrapplegun maxgrappleheight 999999999 | set RPlayerController CapeGlideMinSpeed 99", "Infinite Grapple ON");
+                else runUe3Cmd("set bmgame.rlevelvolume overridebatclawrange 0 | set bmgame.rgrapplegun maxgrappleheight 10000 | set RPlayerController CapeGlideMinSpeed 10", "Infinite Grapple OFF");
+                selectTab(3);
+            });
+
+            addSection("NO-COOLDOWN & VANTAGE/CRAWLSPACE GADGETS");
+            addRow(oo, ovs, cmGadgets ? 1 : 0, v -> {
+                cmGadgets = (v == 1);
+                if (cmGadgets) runUe3Cmd("set BmGame.RInventoryGadget bCanEquipWhileRecharging true | set BmGame.RInventoryGadget bUsableFromCrawlSpace true | set BmGame.RInventoryGadget bUsableFromVantagePoints true | set BmGame.RSmokeBomb bCanToggleDetectiveMode false", "Anywhere Gadgets ON");
+                else runUe3Cmd("set BmGame.RInventoryGadget bCanEquipWhileRecharging false", "Anywhere Gadgets OFF");
+                selectTab(3);
+            });
+
+            addSection("BATMOBILE INFINITE BOOST & INSTANT SPECIAL");
+            addRow(oo, ovs, cmBatmobile ? 1 : 0, v -> {
+                cmBatmobile = (v == 1);
+                runUe3Cmd(cmBatmobile ? "set BmGame.RVehicleBatmobileBase InfiniteBoost true | set BmGame.RVehicleBatmobileBase CheatBatmobilePower 1" : "set BmGame.RVehicleBatmobileBase InfiniteBoost false | set BmGame.RVehicleBatmobileBase CheatBatmobilePower 0", "Batmobile Boost " + (cmBatmobile ? "ON" : "OFF"));
+                selectTab(3);
+            });
+
+            addSection("CLEAN COMBAT (HIDE STRIKE TRAILS & IMPACT VFX)");
+            addRow(oo, ovs, cmCleanVfx ? 1 : 0, v -> {
+                cmCleanVfx = (v == 1);
+                runUe3Cmd(cmCleanVfx ? "set BmGame.RPersistentDebugData Debug_Combat_DisableStrikeTrails true | set BmGame.RPersistentDebugData Debug_Combat_DisableImpactVFX 1" : "set BmGame.RPersistentDebugData Debug_Combat_DisableStrikeTrails false | set BmGame.RPersistentDebugData Debug_Combat_DisableImpactVFX 0", "Clean Combat VFX " + (cmCleanVfx ? "ON" : "OFF"));
+                selectTab(3);
+            });
+
+            addSection("CLOSER WALK CAMERA (CINEMATIC OFFSET)");
+            addRow(oo, ovs, cmWalkCam ? 1 : 0, v -> {
+                cmWalkCam = (v == 1);
+                if (cmWalkCam) runUe3Cmd("set R3rdPersonCamera WalkCamConfig (StateFreeCameraSitOffsetMin=(X=0.000000,Y=0.000000,Z=0.000000),StateFreeCameraSitOffsetMax=(X=0.000000,Y=0.000000,Z=0.000000),StateFreeCameraPullOffset=(X=-18.000000,Y=0.000000,Z=0.000000),CameraPivotOffset=(X=0.000000,Y=0.000000,Z=37.000000),ZoomedOffset=(X=0.000000,Y=0.000000,Z=100.000000),maxPitch=10500.000000,MinPitch=-16200.000000,MinFreeCameraDistance=250.000000,MaxFreeCameraDistance=300.000000)", "Closer Walk Cam ON");
+                else runUe3Cmd("FOV 0", "Camera Reset");
+                selectTab(3);
+            });
+
+            addSection("GAME SPEED (SLOMO)");
+            addRow(new String[]{"0.25x", "0.5x", "1.0x", "1.5x"}, new int[]{0,1,2,3}, cmSpeedIdx, v -> {
+                cmSpeedIdx = v;
+                String spd = (v == 0) ? "0.25" : (v == 1) ? "0.5" : (v == 2) ? "1.0" : "1.5";
+                runUe3Cmd("Slomo " + spd, "Game Speed " + spd + "x");
+                selectTab(3);
+            });
+
+            addSection("ONE-TAP WORLD, STEALTH & UPGRADE ACTIONS");
+            addActionBtn("Predator Jammer: Jam All Guns, Mines & Turrets", true, () ->
+                runUe3Cmd("set BmGame.RAIBrain_Pred bHasDiscoveredJammedGun true | set BmGame.RBMWeapon bWeaponDoubleJammed 1 | set BmGame.RPredatorGunLockerBase bJammed true | set BmGame.RBMRoomAIState bVoiceSynthUseDetected 0 | set RDisruptorSniper iAntiEquipmentMaximumAmmo 999999999 | set RDisruptorSniper iAntiEquipmentRemainingAmmo 999999999 | set BmGame.RThugMineBase bHasExploded true | set BmGame.RTurretBase bDisruptionTimerPaused true | set BmGame.RSentryGunBase bBeenHitByBMBL true | set BmGame.RBMCombatManager bDisableMedicRevives true | set BmGame.RBMRoomAIState bNoDMD true | Set BmGame.RSentryGunBase bDisabled true", "Predator Jammer"));
+            addActionBtn("Drone Stealth & Hack All Tanks Friendly", true, () ->
+                runUe3Cmd("set BmGame.RPawnPlayer bInvisibleToDrones true | set BmGame.RVehicleNPC bDisrupted true | set BmGame.RVehicle IsHackedFriendly 1 | set BmGame.RVehicleHeavyTank bNoScanLasers true | set BmGame.RVehicleHeavyTank DisallowEngageTarget true", "Drones Hacked Friendly"));
+            addActionBtn("Toggle Ghost / NoClip (Fly Through Walls)", false, () -> runUe3Cmd("ToggleGhost", "Toggle Ghost"));
+            addActionBtn("Teleport to Camera Crosshair", false, () -> runUe3Cmd("Teleport", "Teleport"));
+            addActionBtn("Toggle HUD Visibility", false, () -> runUe3Cmd("ToggleHUD", "Toggle HUD"));
+            addActionBtn("Toggle Free Debug Camera", false, () -> runUe3Cmd("ToggleDebugCamera true", "Free Camera"));
+            addActionBtn("Add +999 WayneTech Upgrade Points", true, () -> runUe3Cmd("Set RPersistentShared UpgradePointsAvailable 999", "+999 Upgrade Points"));
+            addActionBtn("Reveal All Riddler & Map Icons", false, () -> runUe3Cmd("set BmGame.RPersistentDebugData Debug_ShowAllMapIcons true", "Show All Map Icons"));
+            addActionBtn("Suppress Level-Up Banner", false, () -> runUe3Cmd("set BmGame.RHudModuleTargets LevelUpSuppressed true", "Suppress Level-Up"));
+            addActionBtn("Unlock All Gadgets", false, () -> runUe3Cmd("DebugGiveAllGadgets", "Give All Gadgets"));
+            addActionBtn("Destroy Nearby Enemies & Tanks", false, () -> runUe3Cmd("DebugKillAllEnemies | KillVehicles", "Kill Nearby Enemies"));
+            addActionBtn("Gotham Hurricane StormFX (Max Rain & Wind)", false, () ->
+                runUe3Cmd("set Engine.RRainComponent bHidden false | set Engine.RainMapComponent bHidden 0 | set engine.RRainComponent ParticleCount 222222 | set Engine.RRainComponent RockRainVolumeSettings.VolumeWind 999999 | set Engine.RRainComponent RockRainSettings.Density 999999 | set Engine.SkeletalMesh ClothWindStrengthScale 999999 | set Engine.SpeedTree WindStrength 999999 | set RGameInfo RWindState.WindVelocity 999999 | set RCapeComponent CapeParam_WindStrength 999999 | set Engine.RRainComponent CameraCullingDistance 99999", "Hurricane StormFX"));
+            addActionBtn("Clear Gotham Sky (Kill All Rain & Snow)", false, () -> {
+                fxRain = 0; saveEngineCfg();
+                runUe3Cmd("set Engine.RRainComponent bHidden true | set Engine.RRainComponent ParticleCount 0 | set Engine.RRainComponent CameraCullingDistance 1 | set Engine.RRainComponent RockRainSettings.Density 0 | set Engine.RainMapComponent bHidden 1 | set SnowMapComponent bHidden true", "Clear Gotham Sky");
+            });
+
+            addSection("LIVE UE3 CONSOLE COMMAND");
+            android.widget.EditText et = new android.widget.EditText(act);
+            et.setHint("e.g. FOV 105  or  set Engine.RainMapComponent bHidden 1");
+            et.setHintTextColor(0xFF64748B);
+            et.setTextColor(0xFFE2E8F0);
+            et.setTextSize(11);
+            et.setSingleLine(true);
+            GradientDrawable ebg = new GradientDrawable();
+            ebg.setColor(0xFF0A1424);
+            ebg.setStroke(dp(1), 0x6638BDF8);
+            ebg.setCornerRadius(dp(8));
+            et.setBackground(ebg);
+            et.setPadding(dp(10), dp(8), dp(10), dp(8));
+            LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+            elp.topMargin = dp(4);
+            contentArea.addView(et, elp);
+
+            TextView bRun = makeChip("RUN CONSOLE COMMAND", true, v -> {
+                String cmd = et.getText().toString().trim();
+                if (!cmd.isEmpty()) {
+                    runUe3Cmd(cmd, cmd);
+                    selectTab(3);
+                }
+            });
+            LinearLayout.LayoutParams rlp2 = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+            rlp2.topMargin = dp(6);
+            contentArea.addView(bRun, rlp2);
         }
 
         void buildControlsTab() {

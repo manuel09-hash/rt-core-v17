@@ -552,7 +552,7 @@ static inline AkRainCtx *ak_get_rain_ctx(uint64_t ctx) {
 }
 static volatile uint32_t g_ak_cache_epoch = 1;
 static uint32_t g_ak_frame_draws = 0;
-static int g_ak_in_shadow_pass = 0;
+static int g_ak_in_shadow_pass = 0, g_ak_seen_color_pass = 0;
 static void *g_ak_main_dsv = NULL;
 static float g_ak_vp_w = 0.0f, g_ak_vp_h = 0.0f;
 
@@ -617,6 +617,13 @@ static int call_known_function(CPU *c, uint64_t target) {
         return 0;
     uint64_t _t0 = ak_rd_cnt();
     __atomic_fetch_add(&ak_prof_calls, 1, __ATOMIC_RELAXED);
+    if (function->shim == T_ID3D11DeviceContext_OMSetRenderTargets) {
+        uint32_t _nrt = (uint32_t)c->rdx;
+        uint64_t _rt0 = (_nrt > 0u && c->r8) ? rd64(c->r8) : 0ull;
+        uint64_t _dsv = c->r9;
+        if (_nrt >= 2u && _rt0 != 0ull) g_ak_seen_color_pass = 1;
+        g_ak_in_shadow_pass = (g_ak_seen_color_pass && _rt0 == 0ull && _dsv != 0ull) ? 1 : 0;
+    }
     if (function->shim == T_ID3D11DeviceContext_PSSetShader) {
         AkRainCtx *_rc = ak_get_rain_ctx(c->rcx);
         _rc->rain_ps = (uint8_t)ak_is_rain_sh(c->rdx);
@@ -642,7 +649,7 @@ static int call_known_function(CPU *c, uint64_t target) {
         }
         { int _st = ak_engine_shadows_tier();
           if (_st < 4 && g_ak_in_shadow_pass) {
-              if (_st <= 1) { c->rsp += 8; return 1; }
+              if (_st == 0) { c->rsp += 8; return 1; } uint32_t _ic0 = (uint32_t)c->rdx; if (_st == 1 && _ic0 < 600u) { c->rsp += 8; return 1; }
               uint32_t _ic = (uint32_t)c->rdx;
               if (_st == 2 && _ic < 240u) { c->rsp += 8; return 1; }
               if (_st == 3 && _ic < 90u) { c->rsp += 8; return 1; }
@@ -658,7 +665,7 @@ static int call_known_function(CPU *c, uint64_t target) {
         ak_prof_si = (uint32_t)c->rdx;
         function->shim(c, target);
         uint64_t _now = ak_rd_cnt();
-        g_ak_frame_draws = 0; g_ak_in_shadow_pass = 0; ak_adpf_tick(); { static uint32_t _ep = 0; if ((++_ep & 15u) == 1u) ak_engine_poll_cfg(); }
+        g_ak_frame_draws = 0; g_ak_in_shadow_pass = 0; g_ak_seen_color_pass = 0; ak_adpf_tick(); { static uint32_t _ep = 0; if ((++_ep & 15u) == 1u) ak_engine_poll_cfg(); }
         __atomic_fetch_add(&ak_prof_present_t, _now - _t0, __ATOMIC_RELAXED);
         ak_inval_cache_c(c, NULL);
         __atomic_fetch_add(&g_arkham_present_frames, 1, __ATOMIC_RELAXED);
