@@ -630,6 +630,7 @@ static int call_known_function(CPU *c, uint64_t target) {
     KnownFunction *function = ak_find_known_fast(c, target);
     if (!function)
         return 0;
+    uint64_t _t0_p = (__builtin_expect(function->shim == T_IDXGISwapChain_Present, 0)) ? ak_rd_cnt() : 0ull;
     if (__builtin_expect(c && c->gsbase != 0, 1)) {
         uint32_t *lc = (uint32_t *)(uintptr_t)(c->gsbase + 0x1928ull);
         if (__builtin_expect((++(*lc) & 255u) == 0u, 0)) __atomic_fetch_add(&ak_prof_calls, 256, __ATOMIC_RELAXED);
@@ -676,14 +677,13 @@ static int call_known_function(CPU *c, uint64_t target) {
     } else if (function->shim == T_ID3D11DeviceContext_Map) {
         __atomic_fetch_add(&ak_prof_maps, 1, __ATOMIC_RELAXED);
         function->shim(c, target);
-        __atomic_fetch_add(&ak_prof_map_t, ak_rd_cnt() - _t0, __ATOMIC_RELAXED);
     } else if (function->shim == T_IDXGISwapChain_Present) {
         { static uint32_t _ak_pf = 0; if (++_ak_pf > 10u) g_ak_boot_presented = 1u; }
         ak_prof_si = (uint32_t)c->rdx;
         function->shim(c, target);
         uint64_t _now = ak_rd_cnt();
         g_ak_frame_draws = 0; g_ak_in_shadow_pass = 0; g_ak_seen_color_pass = 0; ak_adpf_tick(); { static uint32_t _ep = 0; if ((++_ep & 15u) == 1u) ak_engine_poll_cfg(); }
-        __atomic_fetch_add(&ak_prof_present_t, _now - _t0, __ATOMIC_RELAXED);
+        __atomic_fetch_add(&ak_prof_present_t, _now - _t0_p, __ATOMIC_RELAXED);
         ak_inval_cache_c(c, NULL);
         __atomic_fetch_add(&g_arkham_present_frames, 1, __ATOMIC_RELAXED);
         if (++ak_prof_frames >= 60) {
@@ -854,7 +854,6 @@ static int call_known_function(CPU *c, uint64_t target) {
             g_ak_last_query = ((uint32_t)c->rax == 1u) ? qptr : NULL;
             g_ak_query_spins = 0;
         }
-        __atomic_fetch_add(&ak_prof_gd_t, ak_rd_cnt() - _t0, __ATOMIC_RELAXED);
     } else if (function->qx_kind == 1) {
         void *self = (void *)(uintptr_t)c->rcx;
         function->shim(c, target);
