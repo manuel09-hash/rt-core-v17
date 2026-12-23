@@ -211,6 +211,10 @@ void call_ind_slow(CPU *c, uint64_t target) {
         c->rsp += 8;
         return;
     }
+    if (__builtin_expect(target >= 0x1000000000ull, 1)) {
+        if (rt_unknown_call && rt_unknown_call(c, target))
+            return;
+    }
     if (__builtin_expect(c->gsbase != 0, 1)) {
         AkFnCacheSlot **pp = (AkFnCacheSlot **)PTR(c->gsbase + 0x1900);
         AkFnCacheSlot *l1 = *pp;
@@ -220,9 +224,10 @@ void call_ind_slow(CPU *c, uint64_t target) {
             if (__builtin_expect(l1[idx].addr == target, 1)) { ak_ic_fill(c, target, l1[idx].fn); l1[idx].fn(c); return; }
             gfn f = rt_find_func_uncached(target);
             if (f) { l1[idx].addr = target; l1[idx].fn = f; ak_ic_fill(c, target, f); f(c); return; }
+            if (rt_unknown_call && rt_unknown_call(c, target)) return;
         }
     }
-    gfn function = rt_find_func_uncached(target);
+    gfn function = (!c || !c->gsbase) ? rt_find_func_uncached(target) : NULL;
     if (function) {
         function(c);
         return;

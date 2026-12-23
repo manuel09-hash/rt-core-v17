@@ -47,6 +47,9 @@ public class LauncherActivity extends Activity {
     private static final int REQ_PICK_DRIVER = 1001;
     private static final int REQ_PICK_GAME_DIR = 1002;
     private static final int REQ_PICK_BG = 1003;
+    private static final int REQ_PICK_MOD = 1004;
+    private LinearLayout bmsdkModsList;
+    private TextView bmsdkModsCountTv;
 
     private static final String PREFS = "arkham_launcher";
     private static final String KEY_DRIVER = "selected_driver_id";
@@ -382,11 +385,63 @@ public class LauncherActivity extends Activity {
         });
         root.addView(envCard);
 
+        // --- BmSDK-AK Mods Manager Card ---
+        LinearLayout modCard = makeGlassCard();
+        LinearLayout modHdr = new LinearLayout(this);
+        modHdr.setOrientation(LinearLayout.HORIZONTAL);
+        modHdr.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        TextView modTitle = new TextView(this);
+        modTitle.setText("BMSDK-AK MODS");
+        modTitle.setTextColor(0xFF38BDF8);
+        modTitle.setTextSize(13);
+        modTitle.setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD));
+        LinearLayout.LayoutParams mtLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        modHdr.addView(modTitle, mtLp);
+
+        bmsdkModsCountTv = new TextView(this);
+        bmsdkModsCountTv.setTextColor(0xFF94A3B8);
+        bmsdkModsCountTv.setTextSize(11);
+        bmsdkModsCountTv.setPadding(0, 0, dp(8), 0);
+        modHdr.addView(bmsdkModsCountTv);
+
+        Button addModBtn = makeGlassButton("+ ADD MODS", 0x550284C7, 0xFF38BDF8, Color.WHITE);
+        addModBtn.setTextSize(11);
+        addModBtn.setPadding(dp(12), dp(6), dp(12), dp(6));
+        addModBtn.setOnClickListener(v -> {
+            Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            pick.addCategory(Intent.CATEGORY_OPENABLE);
+            pick.setType("*/*");
+            pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+            startActivityForResult(pick, REQ_PICK_MOD);
+        });
+        modHdr.addView(addModBtn);
+        modCard.addView(modHdr);
+
+        TextView modSub = new TextView(this);
+        modSub.setText("Import .cs scripts or .zip mods directly (tap mod to enable/disable, ✕ to remove):");
+        modSub.setTextColor(0xFF94A3B8);
+        modSub.setTextSize(11);
+        modSub.setPadding(0, dp(4), 0, dp(6));
+        modCard.addView(modSub);
+
+        bmsdkModsList = new LinearLayout(this);
+        bmsdkModsList.setOrientation(LinearLayout.VERTICAL);
+        modCard.addView(bmsdkModsList);
+        root.addView(modCard);
+
+        // --- Clear DXVK & Driver Cache Button ---
+        Button clrCacheBtn = makeGlassButton("🧹  CLEAR DXVK & DRIVER CACHE (if you change driver)", 0x441E293B, 0xFF64748B, 0xFFE2E8F0);
+        clrCacheBtn.setTextSize(12);
+        clrCacheBtn.setOnClickListener(v -> clearDxvkAndDriverCache());
+        LinearLayout.LayoutParams ccLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(42));
+        ccLp.bottomMargin = dp(8);
+        root.addView(clrCacheBtn, ccLp);
+
         // --- Glowing Launch Button ---
         Button launchBtn = makeGlassButton("▶  LAUNCH ARKHAM KNIGHT", 0x660EA5E9, 0xFF38BDF8, Color.WHITE);
         launchBtn.setTextSize(15);
         launchBtn.setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD));
-        launchBtn.setOnClickListener(v -> launchGame());
+        launchBtn.setOnClickListener(v -> showPrewarmDialog());
         LinearLayout.LayoutParams lLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(52));
         lLp.topMargin = dp(6);
@@ -395,6 +450,7 @@ public class LauncherActivity extends Activity {
         setContentView(mainScroll);
         refreshDrivers();
         updateGameDirStatus();
+        refreshBmSdkMods();
     }
 
     private GradientDrawable makeGlassBox(int fillArgb, int strokeArgb, int radiusDp) {
@@ -616,6 +672,10 @@ public class LauncherActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_PICK_MOD && resultCode == RESULT_OK && data != null) {
+            handleAddModsResult(data);
+            return;
+        }
         if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
         Uri uri = data.getData();
 
@@ -795,7 +855,390 @@ public class LauncherActivity extends Activity {
         } catch (Exception ignored) {}
     }
 
-    private void launchGame() {
+    private java.io.File getBmSdkScriptsDir() {
+        java.io.File dir = new java.io.File("/sdcard/Download/ArkhamKnightRecomp/Scripts");
+        if (!dir.exists()) {
+            dir.mkdirs();
+        }
+        java.io.File gOn = new java.io.File(dir, "GrappleSwing.cs");
+        java.io.File gOff = new java.io.File(dir, "GrappleSwing.cs.off");
+        if (!gOn.exists() && !gOff.exists()) {
+            try (java.io.FileWriter fw = new java.io.FileWriter(gOff)) {
+                fw.write("// BmSDK-AK Starter Script: Grapple Swing + Fast Glide" + (char)10);
+                fw.write("ConsoleCommand(" + (char)34 + "set BmGame.RPlayerController bInfiniteGrapple true" + (char)34 + ");" + (char)10);
+                fw.write("ConsoleCommand(" + (char)34 + "set BmGame.RGrappleGun ReelInSpeed 2600" + (char)34 + ");" + (char)10);
+                fw.write("ConsoleCommand(" + (char)34 + "set BmGame.RPawnPlayerBm GlideMaxSpeed 2900" + (char)34 + ");" + (char)10);
+            } catch (Exception ignored) {}
+        }
+        return dir;
+    }
+
+    private void refreshBmSdkMods() {
+        if (bmsdkModsList == null) return;
+        bmsdkModsList.removeAllViews();
+        java.io.File dir = getBmSdkScriptsDir();
+        java.io.File[] files = dir.listFiles();
+        List<java.io.File> mods = new ArrayList<>();
+        int activeCnt = 0;
+        if (files != null) {
+            java.util.Arrays.sort(files, (a, b) -> a.getName().compareToIgnoreCase(b.getName()));
+            for (java.io.File f : files) {
+                String nm = f.getName();
+                if (f.isFile() && (nm.endsWith(".cs") || nm.endsWith(".cs.off"))) {
+                    mods.add(f);
+                    if (nm.endsWith(".cs")) activeCnt++;
+                }
+            }
+        }
+        if (bmsdkModsCountTv != null) {
+            bmsdkModsCountTv.setText(activeCnt + " active / " + mods.size() + " installed");
+        }
+        if (mods.isEmpty()) {
+            TextView emptyTv = new TextView(this);
+            emptyTv.setText("No mods added yet — tap '+ ADD MODS' to import .cs or .zip mods.");
+            emptyTv.setTextColor(0xFF64748B);
+            emptyTv.setTextSize(11);
+            emptyTv.setPadding(0, dp(2), 0, dp(2));
+            bmsdkModsList.addView(emptyTv);
+            return;
+        }
+        for (final java.io.File mf : mods) {
+            final boolean isOn = mf.getName().endsWith(".cs");
+            final String dispName = isOn ? mf.getName() : mf.getName().substring(0, mf.getName().length() - 4);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(10), dp(6), dp(8), dp(6));
+            row.setBackground(makeGlassBox(isOn ? 0x330284C7 : 0x220F172A, isOn ? 0x8838BDF8 : 0x44475569, 8));
+            LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            rLp.topMargin = dp(5);
+
+            TextView label = new TextView(this);
+            label.setText((isOn ? "✅  " : "⏸  ") + dispName);
+            label.setTextColor(isOn ? Color.WHITE : 0xFF94A3B8);
+            label.setTextSize(12);
+            LinearLayout.LayoutParams lbLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            label.setOnClickListener(v -> {
+                java.io.File dst = new java.io.File(mf.getParentFile(), isOn ? (dispName + ".off") : dispName);
+                mf.renameTo(dst);
+                refreshBmSdkMods();
+            });
+            row.addView(label, lbLp);
+
+            TextView delBtn = new TextView(this);
+            delBtn.setText(" ✕ ");
+            delBtn.setTextColor(0xFFF87171);
+            delBtn.setTextSize(13);
+            delBtn.setPadding(dp(8), dp(2), dp(4), dp(2));
+            delBtn.setOnClickListener(v -> {
+                mf.delete();
+                refreshBmSdkMods();
+                android.widget.Toast.makeText(this, "Removed " + dispName, android.widget.Toast.LENGTH_SHORT).show();
+            });
+            row.addView(delBtn);
+            bmsdkModsList.addView(row, rLp);
+        }
+    }
+
+    private String queryUriName(android.net.Uri uri) {
+        try (android.database.Cursor c = getContentResolver().query(uri, null, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                int idx = c.getColumnIndex("_display_name");
+                if (idx >= 0) {
+                    String n = c.getString(idx);
+                    if (n != null && !n.isEmpty()) return n;
+                }
+            }
+        } catch (Exception ignored) {}
+        String p = uri.getLastPathSegment();
+        return (p != null && !p.isEmpty()) ? p : "UserMod.cs";
+    }
+
+    private int importSingleModUri(android.net.Uri uri, java.io.File scriptsDir, String gameDir) {
+        int count = 0;
+        String rawName = queryUriName(uri);
+        int slash = Math.max(rawName.lastIndexOf('/'), rawName.lastIndexOf(':'));
+        if (slash >= 0 && slash + 1 < rawName.length()) rawName = rawName.substring(slash + 1);
+        String low = rawName.toLowerCase();
+        byte[] buf = new byte[65536];
+        try {
+            if (low.endsWith(".zip")) {
+                try (InputStream is = getContentResolver().openInputStream(uri);
+                     ZipInputStream zis = new ZipInputStream(is)) {
+                    ZipEntry ze;
+                    while ((ze = zis.getNextEntry()) != null) {
+                        if (ze.isDirectory()) continue;
+                        String zn = ze.getName().replace((char) 92, '/');
+                        while (zn.startsWith("/")) zn = zn.substring(1);
+                        if (zn.contains("..")) continue;
+                        String zlow = zn.toLowerCase();
+                        java.io.File outFile = null;
+                        if (zlow.endsWith(".cs")) {
+                            String base = new java.io.File(zn).getName();
+                            outFile = new java.io.File(scriptsDir, base);
+                        } else if (zlow.contains("dlc/") || zlow.contains("bmgame/")) {
+                            int pIdx = zlow.indexOf("dlc/");
+                            if (pIdx < 0) pIdx = zlow.indexOf("bmgame/");
+                            String rel = zn.substring(pIdx);
+                            if (rel.toLowerCase().startsWith("dlc/")) rel = "BmGame/" + rel;
+                            outFile = new java.io.File(gameDir, rel);
+                        } else if (zlow.endsWith(".upk")) {
+                            String modFolder = rawName.substring(0, rawName.length() - 4).replaceAll("[^a-zA-Z0-9_-]", "_");
+                            outFile = new java.io.File(gameDir, "BmGame/DLC/356474/Content/BmGame/CookedPCConsole/" + modFolder + "_" + new java.io.File(zn).getName());
+                        }
+                        if (outFile != null) {
+                            java.io.File parent = outFile.getParentFile();
+                            if (parent != null && !parent.exists()) parent.mkdirs();
+                            try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                                int r;
+                                while ((r = zis.read(buf)) > 0) fos.write(buf, 0, r);
+                            }
+                            count++;
+                        }
+                    }
+                }
+            } else {
+                String outName = low.endsWith(".cs") ? rawName : (rawName + ".cs");
+                java.io.File outFile = new java.io.File(scriptsDir, outName);
+                try (InputStream is = getContentResolver().openInputStream(uri);
+                     FileOutputStream fos = new FileOutputStream(outFile)) {
+                    int r;
+                    while (is != null && (r = is.read(buf)) > 0) fos.write(buf, 0, r);
+                    count++;
+                }
+            }
+        } catch (Exception ignored) {}
+        return count;
+    }
+
+    private void handleAddModsResult(Intent data) {
+        java.io.File scriptsDir = getBmSdkScriptsDir();
+        String gameDir = getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_GAME_DIR, DEFAULT_GAME_DIR);
+        int imported = 0;
+        if (data.getClipData() != null) {
+            int n = data.getClipData().getItemCount();
+            for (int i = 0; i < n; i++) {
+                android.net.Uri u = data.getClipData().getItemAt(i).getUri();
+                if (u != null) imported += importSingleModUri(u, scriptsDir, gameDir);
+            }
+        } else if (data.getData() != null) {
+            imported += importSingleModUri(data.getData(), scriptsDir, gameDir);
+        }
+        refreshBmSdkMods();
+        android.widget.Toast.makeText(this,
+            imported > 0 ? ("Installed " + imported + " BmSDK-AK mod file(s)!") : "No .cs or .upk mod files found in selection.",
+            android.widget.Toast.LENGTH_LONG).show();
+    }
+
+    private long wipeShaderTree(java.io.File dir, boolean insideCacheFolder) {
+        if (dir == null || !dir.exists()) return 0L;
+        long freed = 0L;
+        java.io.File[] list = dir.listFiles();
+        if (list == null) return 0L;
+        for (java.io.File f : list) {
+            String nm = f.getName().toLowerCase();
+            if (f.isDirectory()) {
+                if (nm.equals("drivers") || nm.equals("scripts") || nm.equals("logs")) continue;
+                boolean isShaderSub = insideCacheFolder || nm.contains("mesa") || nm.contains("shader") || nm.contains("dxvk") || nm.contains("vulkan") || nm.contains("gpucache");
+                freed += wipeShaderTree(f, isShaderSub);
+                if (isShaderSub) f.delete();
+            } else {
+                boolean isCacheFile = insideCacheFolder || nm.endsWith(".dxvk-cache") || nm.contains("shader_cache") || nm.contains("mesa_shader") || nm.endsWith(".toc") || nm.endsWith(".foz");
+                if (isCacheFile && !nm.endsWith(".cfg") && !nm.endsWith(".shm") && !nm.endsWith(".jpg") && !nm.endsWith(".png")) {
+                    long len = f.length();
+                    if (f.delete()) freed += len;
+                }
+            }
+        }
+        return freed;
+    }
+
+    private void clearDxvkAndDriverCache() {
+        long freed = 0L;
+        freed += wipeShaderTree(getCacheDir(), true);
+        freed += wipeShaderTree(getCodeCacheDir(), true);
+        freed += wipeShaderTree(getFilesDir(), false);
+        freed += wipeShaderTree(new java.io.File("/sdcard/Download/ArkhamKnightRecomp"), false);
+        String mb = String.format(java.util.Locale.US, "%.2f", freed / (1024.0 * 1024.0));
+        android.widget.Toast.makeText(this,
+            freed > 0 ? ("Cleared " + mb + " MB of DXVK & Driver shader cache!") : "DXVK & Driver cache is already clean!",
+            android.widget.Toast.LENGTH_LONG).show();
+    }
+
+    private void showPrewarmDialog() {
+        String chosenGameDir = getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_GAME_DIR, DEFAULT_GAME_DIR);
+        android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
+        android.app.ActivityManager.MemoryInfo mi = new android.app.ActivityManager.MemoryInfo();
+        if (am != null) am.getMemoryInfo(mi);
+        final long freeMb = mi.availMem / (1024L * 1024L);
+        final long capMb = Math.max(512L, Math.min(3600L, (freeMb * 60L) / 100L));
+
+        LinearLayout box = makeGlassCardNoMargin();
+        box.setPadding(dp(18), dp(16), dp(18), dp(16));
+        box.setBackground(makeGlassBox(0xF20B1120, 0xFF38BDF8, 16));
+
+        TextView title = new TextView(this);
+        title.setText("WAYNETECH PREWARM & RAM PRECACHE");
+        title.setTextColor(0xFF38BDF8);
+        title.setTextSize(15);
+        title.setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD));
+        box.addView(title);
+
+        TextView sub = new TextView(this);
+        sub.setText("Eliminates gliding freezes & blurry .TFC texture delays (Free OS RAM: " + freeMb + " MB):");
+        sub.setTextColor(0xFFCBD5E1);
+        sub.setTextSize(12);
+        sub.setPadding(0, dp(6), 0, dp(12));
+        box.addView(sub);
+
+        final android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(this).setView(box).create();
+        if (dlg.getWindow() != null) dlg.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0));
+
+        LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(46));
+        bLp.topMargin = dp(8);
+
+        Button b0 = makeGlassButton("⚡  INSTANT LAUNCH (No Prewarm - 0 MB)", 0x441E293B, 0xFF64748B, Color.WHITE);
+        b0.setOnClickListener(v -> { dlg.dismiss(); launchGameWithMode(0); });
+        box.addView(b0, bLp);
+
+        Button b1 = makeGlassButton("🔥  PREWARM SHADERS & PIPELINES (~3s)", 0x550284C7, 0xFF38BDF8, Color.WHITE);
+        b1.setOnClickListener(v -> { dlg.dismiss(); runRamPrewarmThenLaunch(chosenGameDir, 1, 384L); });
+        box.addView(b1, bLp);
+
+        Button b2 = makeGlassButton("🚀  ULTRA PRECACHE: SHADERS + .TFC (" + capMb + " MB RAM)", 0x660EA5E9, 0xFFFACC15, Color.WHITE);
+        b2.setOnClickListener(v -> { dlg.dismiss(); runRamPrewarmThenLaunch(chosenGameDir, 2, capMb); });
+        box.addView(b2, bLp);
+
+        dlg.show();
+    }
+
+    private void runRamPrewarmThenLaunch(final String gameDir, final int mode, final long maxMb) {
+        LinearLayout pBox = makeGlassCardNoMargin();
+        pBox.setPadding(dp(20), dp(18), dp(20), dp(18));
+        pBox.setBackground(makeGlassBox(0xF50B1120, 0xFF38BDF8, 16));
+
+        final TextView tvTitle = new TextView(this);
+        tvTitle.setText(mode == 2 ? "🚀 PREWARMING SHADERS & .TFC TEXTURES..." : "🔥 PREWARMING SHADER CACHES...");
+        tvTitle.setTextColor(0xFF38BDF8);
+        tvTitle.setTextSize(14);
+        tvTitle.setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD));
+        pBox.addView(tvTitle);
+
+        final android.widget.ProgressBar bar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        bar.setMax(100);
+        bar.setProgress(2);
+        bar.setPadding(0, dp(12), 0, dp(8));
+        pBox.addView(bar);
+
+        final TextView tvStat = new TextView(this);
+        tvStat.setText("Scanning CookedPCConsole & DXVK pipeline caches...");
+        tvStat.setTextColor(0xFFE2E8F0);
+        tvStat.setTextSize(12);
+        pBox.addView(tvStat);
+
+        final java.util.concurrent.atomic.AtomicBoolean cancelled = new java.util.concurrent.atomic.AtomicBoolean(false);
+        Button skipBtn = makeGlassButton("SKIP & LAUNCH NOW ▸", 0x441E293B, 0xFF38BDF8, Color.WHITE);
+        LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(40));
+        sLp.topMargin = dp(10);
+        pBox.addView(skipBtn, sLp);
+
+        final android.app.AlertDialog pd = new android.app.AlertDialog.Builder(this).setView(pBox).setCancelable(false).create();
+        if (pd.getWindow() != null) pd.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0));
+        skipBtn.setOnClickListener(v -> cancelled.set(true));
+        pd.show();
+
+        final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
+        new Thread(() -> {
+            final List<java.io.File> targets = new ArrayList<>();
+            java.io.File[] cacheDirs = new java.io.File[]{ getFilesDir(), getCacheDir(), new java.io.File("/sdcard/Download/ArkhamKnightRecomp") };
+            for (java.io.File cd : cacheDirs) {
+                if (cd != null && cd.exists()) {
+                    java.io.File[] sub = cd.listFiles();
+                    if (sub != null) {
+                        for (java.io.File f : sub) {
+                            if (f.isFile() && f.length() > 0 && f.length() < 300L * 1024L * 1024L) targets.add(f);
+                        }
+                    }
+                }
+            }
+            java.io.File cooked = new java.io.File(gameDir, "BmGame/CookedPCConsole");
+            if (cooked.exists()) {
+                String[] prioNames = new String[]{
+                    "GlobalShaderCache-PC-D3D-SM5.bin", "RefShaderCache-PC-D3D-SM5.upk",
+                    "Startup.upk", "Engine.upk", "BmGame.upk", "GuidCache.upk",
+                    "Textures.tfc", "CharTextures.tfc", "Lighting.tfc"
+                };
+                for (String pn : prioNames) {
+                    if (mode == 1 && pn.endsWith(".tfc")) continue;
+                    java.io.File pf = new java.io.File(cooked, pn);
+                    if (pf.exists() && pf.isFile()) targets.add(pf);
+                }
+                if (mode == 2) {
+                    java.io.File[] allCooked = cooked.listFiles();
+                    if (allCooked != null) {
+                        java.util.Arrays.sort(allCooked, (a, b) -> Long.compare(b.length(), a.length()));
+                        int addedUpk = 0;
+                        for (java.io.File cf : allCooked) {
+                            String nm = cf.getName().toLowerCase();
+                            if (cf.isFile() && (nm.endsWith(".tfc") || (nm.endsWith(".upk") && addedUpk < 28))) {
+                                if (!targets.contains(cf)) {
+                                    targets.add(cf);
+                                    if (nm.endsWith(".upk")) addedUpk++;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            final long byteBudget = maxMb * 1024L * 1024L;
+            long planned = 0L;
+            for (java.io.File f : targets) planned += Math.min(f.length(), byteBudget);
+            final long totalGoal = Math.max(1L, Math.min(byteBudget, planned));
+            final java.util.concurrent.atomic.AtomicLong doneBytes = new java.util.concurrent.atomic.AtomicLong(0L);
+            final java.util.concurrent.atomic.AtomicInteger nextIdx = new java.util.concurrent.atomic.AtomicInteger(0);
+
+            int nThreads = 4;
+            Thread[] workers = new Thread[nThreads];
+            for (int ti = 0; ti < nThreads; ti++) {
+                Thread wt = new Thread(() -> {
+                    byte[] buf = new byte[256 * 1024];
+                    while (!cancelled.get() && doneBytes.get() < byteBudget) {
+                        int idx = nextIdx.getAndIncrement();
+                        if (idx >= targets.size()) break;
+                        java.io.File tf = targets.get(idx);
+                        final String fnLabel = tf.getName();
+                        try (java.io.FileInputStream fis = new java.io.FileInputStream(tf)) {
+                            int r;
+                            while (!cancelled.get() && doneBytes.get() < byteBudget && (r = fis.read(buf)) > 0) {
+                                long cur = doneBytes.addAndGet(r);
+                                if ((cur & 0x3FFFFFL) < (long)r) {
+                                    final int pct = (int) Math.min(99L, (cur * 100L) / totalGoal);
+                                    final long mbDone = cur / (1024L * 1024L);
+                                    ui.post(() -> {
+                                        bar.setProgress(pct);
+                                        tvStat.setText("Caching " + fnLabel + " (" + mbDone + " MB in RAM)...");
+                                    });
+                                }
+                            }
+                        } catch (Exception ignored) {}
+                    }
+                });
+                wt.start();
+                java.lang.reflect.Array.set(workers, ti, wt);
+            }
+            for (int ti = 0; ti < nThreads; ti++) {
+                try { ((Thread) java.lang.reflect.Array.get(workers, ti)).join(); } catch (Exception ignored) {}
+            }
+            ui.post(() -> {
+                try { pd.dismiss(); } catch (Exception ignored) {}
+                launchGameWithMode(mode);
+            });
+        }).start();
+    }
+
+    private void launchGame() { launchGameWithMode(0); }
+    private void launchGameWithMode(int prewarmMode) {
         String envTxt = envEdit.getText().toString();
         getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_ENV, envTxt).apply();
 
@@ -830,6 +1273,7 @@ public class LauncherActivity extends Activity {
         intent.putExtra("res_h", r.h);
         intent.putExtra("fps_cap", f.cap);
         intent.putExtra("custom_env", envTxt);
+        intent.putExtra("prewarm_mode", prewarmMode);
         startActivity(intent);
     }
 

@@ -610,12 +610,30 @@ static volatile uint32_t g_d3d_diag_logged = 0;
 static volatile uint32_t g_vs_ok = 0, g_vs_fail = 0, g_ps_ok = 0, g_ps_fail = 0, g_exec_cl = 0;
 static volatile uint32_t g_frame_draws = 0;
 
+static inline KnownFunction *ak_find_known_fast(CPU *c, uint64_t target) {
+    if (__builtin_expect(c && c->gsbase != 0, 1)) {
+        KnownFunction ***ppp = (KnownFunction ***)(uintptr_t)(c->gsbase + 0x1930ull);
+        KnownFunction **kc = *ppp;
+        if (__builtin_expect(!kc, 0)) { kc = (KnownFunction **)calloc(64, sizeof(KnownFunction *)); *ppp = kc; }
+        if (__builtin_expect(kc != NULL, 1)) {
+            uint32_t slot = (uint32_t)((target >> 2) ^ (target >> 9)) & 63u;
+            KnownFunction *hit = *(kc + slot);
+            if (__builtin_expect(hit && hit->address == target, 1)) return hit;
+            KnownFunction *f = find_known(target);
+            if (f) *(kc + slot) = f;
+            return f;
+        }
+    }
+    return find_known(target);
+}
 static int call_known_function(CPU *c, uint64_t target) {
-    KnownFunction *function = find_known(target);
+    KnownFunction *function = ak_find_known_fast(c, target);
     if (!function)
         return 0;
-    uint64_t _t0 = ak_rd_cnt();
-    __atomic_fetch_add(&ak_prof_calls, 1, __ATOMIC_RELAXED);
+    if (__builtin_expect(c && c->gsbase != 0, 1)) {
+        uint32_t *lc = (uint32_t *)(uintptr_t)(c->gsbase + 0x1928ull);
+        if (__builtin_expect((++(*lc) & 255u) == 0u, 0)) __atomic_fetch_add(&ak_prof_calls, 256, __ATOMIC_RELAXED);
+    }
     if (function->shim == T_ID3D11DeviceContext_OMSetRenderTargets) {
         uint32_t _nrt = (uint32_t)c->rdx;
         uint64_t _rt0 = (_nrt > 0u && c->r8) ? rd64(c->r8) : 0ull;
@@ -636,11 +654,11 @@ static int call_known_function(CPU *c, uint64_t target) {
             ak_register_shader_if_rain(rd64(_pp), (const uint8_t *)(uintptr_t)_bc, (size_t)_blen);
         }
         c->rsp += 8;
-        __atomic_fetch_add(&ak_prof_d3d_t, ak_rd_cnt() - _t0, __ATOMIC_RELAXED);
+        /* timer barrier stripped for Wave 5 speed */
         return 1;
     }
     if (function->shim == T_ID3D11DeviceContext_DrawIndexed || function->shim == T_ID3D11DeviceContext_Draw || function->shim == T_ID3D11DeviceContext_DrawIndexedInstanced) {
-        __atomic_fetch_add(&ak_prof_draws, 1, __ATOMIC_RELAXED);
+        if (__builtin_expect(c && c->gsbase != 0, 1)) { uint32_t *ld = (uint32_t *)(uintptr_t)(c->gsbase + 0x192Cull); if ((++(*ld) & 15u) == 0u) __atomic_fetch_add(&ak_prof_draws, 16, __ATOMIC_RELAXED); }
         ++g_ak_frame_draws;
         if (__builtin_expect(!ak_engine_rain_enabled(), 0)) {
             AkRainCtx *_rc = ak_get_rain_ctx(c->rcx);
@@ -890,7 +908,7 @@ static int call_known_function(CPU *c, uint64_t target) {
         function->shim(c, target);
     }
     c->rsp += 8;   // the return address the game's call pushed
-    __atomic_fetch_add(&ak_prof_d3d_t, ak_rd_cnt() - _t0, __ATOMIC_RELAXED);
+    /* timer barrier stripped for Wave 5 speed */
     return 1;
 }
 

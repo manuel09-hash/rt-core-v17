@@ -2679,3 +2679,5 @@ int32_t rt_lz4_decompress_fast(const uint8_t *restrict src, uint8_t *restrict ds
     __atomic_thread_fence(__ATOMIC_RELEASE);
     return (int32_t)(ip - src);
 }
+
+#include "ak_bmsdk.h"

@@ -529,6 +529,15 @@ if _sdir not in sys.path: sys.path.insert(0, _sdir)
 import ak_post_neon_and_loops as _akpost
 import ak_x86scan as _akscan
 
+
+# Wave 5: Hook BmSDK-AK EngineTick (F_1405d9850 in code_0066.c) + protect CI sed c->fn anchors
+p066 = os.path.join(src_dir, "code_0066.c")
+if os.path.exists(p066):
+    s066 = open(p066).read()
+    if "void F_1405d9850(CPU *c) {" in s066 and "ak_bmsdk_tick" not in s066:
+        s066 = s066.replace("void F_1405d9850(CPU *c) {", "extern void ak_bmsdk_tick(CPU *c);" + chr(10) + "void F_1405d9850(CPU *c) { ak_bmsdk_tick(c);", 1)
+        open(p066, "w").write(s066)
+        if "code_0066" not in patched: patched.append("code_0066")
 _neon_files = 0
 _tot_post = _col.Counter()
 _tot_scan = _col.Counter()
@@ -540,7 +549,8 @@ for _cf in sorted(_glob.glob(os.path.join(src_dir, "code_*.c"))):
     if _after_p != _orig or _bname in patched:
         _st_s = _col.Counter()
         _rep_s = []
-        _after_s = _akscan.process(_after_p, _st_s, _rep_s, _cf, False)
+        _keep_fn = (_bname in ('code_0000', 'code_0165', 'code_0199'))
+        _after_s = _akscan.process(_after_p, _st_s, _rep_s, _cf, _keep_fn)
         open(_cf, "w").write(_after_s)
         _tot_post.update(_st_p)
         _tot_scan.update(_st_s)

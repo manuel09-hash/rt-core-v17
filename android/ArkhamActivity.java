@@ -37,6 +37,31 @@ public class ArkhamActivity extends SDLActivity {
     public static native long nativeGetPresentFrames();
     public static native void nativeSetReflexParams(int mode, int extra, float strength, float drawAhead, float shield, int edgeFill, int invertY);
     static java.nio.MappedByteBuffer sWarpShm = null; static long lastGenFrames = 0L;
+    static int sBmSdkMask = 0;
+    static String readActiveBmSdkCmds() {
+        StringBuilder sb = new StringBuilder();
+        java.io.File dir = new java.io.File("/sdcard/Download/ArkhamKnightRecomp/Scripts");
+        java.io.File[] list = dir.listFiles();
+        if (list != null) {
+            for (java.io.File f : list) {
+                if (!f.isFile() || !f.getName().endsWith(".cs")) continue;
+                try (java.io.BufferedReader br = new java.io.BufferedReader(new java.io.FileReader(f))) {
+                    String ln;
+                    while ((ln = br.readLine()) != null) {
+                        String tr = ln.trim();
+                        if (tr.startsWith("//")) continue;
+                        int idx = tr.indexOf("ConsoleCommand(" + (char)34);
+                        if (idx >= 0) {
+                            int st = idx + 16;
+                            int en = tr.indexOf((char)34, st);
+                            if (en > st) { sb.append(tr.substring(st, en)).append((char)10); }
+                        }
+                    }
+                } catch (Exception ignored) {}
+            }
+        }
+        return sb.toString().trim();
+    }
 
     private OverlayView overlay;
     private BatSidebar sidebar;
@@ -49,6 +74,10 @@ public class ArkhamActivity extends SDLActivity {
             Os.setenv("FD_DEV_FEATURES", "enable_tp_ubwc_flag_hint=1", true);
             Os.unsetenv("DXVK_HUD"); // Replaced by our native Perf HUD
             Os.setenv("ARKHAM_POSTFX_CFG", new java.io.File(getFilesDir(), "arkham_postfx.cfg").getAbsolutePath(), true);
+            int pwMode = getIntent().getIntExtra("prewarm_mode", 0);
+            if (pwMode > 0) {
+                Os.setenv("DXVK_CONFIG", "d3d11.maxFrameLatency=3;dxvk.numCompilerThreads=4;dxvk.trackPipelineLifetime=False;dxvk.enableGraphicsPipelineLibrary=True;d3d11.relaxedBarriers=True", true);
+            }
             try {
                 java.io.File shmF = new java.io.File(getFilesDir(), "ak_warp.shm");
                 java.io.RandomAccessFile raf = new java.io.RandomAccessFile(shmF, "rw");
@@ -1404,6 +1433,34 @@ public class ArkhamActivity extends SDLActivity {
             String[] oo = new String[]{"OFF", "ON"};
             int[] ovs = new int[]{0, 1};
 
+            addSection("BMSDK-AK NATIVE SCRIPT MODS (.CS)");
+            addRow(new String[]{"Grapple Swing: OFF", "🕸️ Grapple Swing: ON"}, new int[]{0,1}, (sBmSdkMask & 1), v -> {
+                if (v != 0) {
+                    sBmSdkMask |= 1;
+                    runUe3Cmd("set BmGame.RPlayerController bInfiniteGrapple true" + (char)10 + "set BmGame.RGrappleGun ReelInSpeed 2600" + (char)10 + "set BmGame.RPawnPlayerBm GlideMaxSpeed 2900", "BmSDK Grapple Swing ON");
+                } else {
+                    sBmSdkMask &= ~1;
+                    runUe3Cmd("set BmGame.RGrappleGun ReelInSpeed 1600" + (char)10 + "set BmGame.RPawnPlayerBm GlideMaxSpeed 1900", "BmSDK Grapple Swing OFF");
+                }
+            });
+            addRow(new String[]{"Super Flight: OFF", "🚀 Super Flight: ON"}, new int[]{0,1}, ((sBmSdkMask >> 1) & 1), v -> {
+                if (v != 0) {
+                    sBmSdkMask |= 2;
+                    runUe3Cmd("Fly" + (char)10 + "set Engine.PlayerController CheatFlySpeed 3200", "BmSDK Super Flight ON");
+                } else {
+                    sBmSdkMask &= ~2;
+                    runUe3Cmd("Walk", "BmSDK Super Flight OFF");
+                }
+            });
+            addRow(new String[]{"FOV: Default", "🎥 Lock Wide FOV 105"}, new int[]{0,1}, ((sBmSdkMask >> 3) & 1), v -> {
+                if (v != 0) { sBmSdkMask |= 8; runUe3Cmd("FOV 105", "BmSDK FOV 105 ON"); }
+                else { sBmSdkMask &= ~8; runUe3Cmd("FOV 0", "BmSDK FOV Reset"); }
+            });
+            addRow(new String[]{"📂 Run Active BmSDK-AK Scripts (*.cs)"}, new int[]{1}, 0, v -> {
+                String csCmds = readActiveBmSdkCmds();
+                if (!csCmds.isEmpty()) runUe3Cmd(csCmds, "BmSDK-AK: Executed active .cs mods!");
+                else runUe3Cmd("FOV 95", "No active .cs commands found (enable mods in Launcher)");
+            });
             addSection("BAT-SAVE ICON CONFIRMATION (SAVEGAMEHERE)");
             addRow(oo, ovs, cmSaveConfirm ? 1 : 0, v -> { cmSaveConfirm = (v == 1); selectTab(3); });
 
