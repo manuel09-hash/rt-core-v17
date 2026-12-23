@@ -682,105 +682,116 @@ public class LauncherActivity extends Activity {
 
     private void applyPreBootSystemSettings(String gameDir, int shT, int lodT, int litT, int partT) {
         try {
-            // 1. Write arkham_engine.cfg initial toggles matching tier
+            // 1. Write arkham_engine.cfg initial toggles (keep Fog & Bloom ON so sky never pixelates!)
             java.io.File cfgDir = new java.io.File("/sdcard/Download/ArkhamKnightRecomp");
             cfgDir.mkdirs();
-            int fogOn = (partT == 0) ? 0 : 1;
             int aoOn = (litT <= 1) ? 0 : 1;
-            int bloomOn = (litT == 0) ? 0 : 1;
-            int dofOn = (litT <= 1) ? 0 : 1;
+            int dofOn = (litT <= 2) ? 0 : 1;
             int mbOn = (litT <= 2) ? 0 : 1;
-            String ecfg = shT + " " + lodT + " " + litT + " " + partT + " 1 " + fogOn + " " + aoOn + " " + bloomOn + " " + dofOn + " " + mbOn + " 1" + (char)10;
+            String ecfg = shT + "," + lodT + "," + litT + "," + partT + ",1,1," + aoOn + ",1," + dofOn + "," + mbOn + ",1" + (char)10;
             java.io.FileOutputStream efos = new java.io.FileOutputStream(new java.io.File(cfgDir, "arkham_engine.cfg"), false);
             efos.write(ecfg.getBytes(java.nio.charset.StandardCharsets.UTF_8));
             efos.getFD().sync();
             efos.close();
 
-            // 2. Update [SystemSettings] in <gameDir>/BmGame/Config/BmSystemSettings.ini
-            java.io.File iniFile = new java.io.File(gameDir, "BmGame/Config/BmSystemSettings.ini");
-            if (!iniFile.exists()) return;
-            iniFile.setWritable(true);
+            // Detect 8GB vs 12GB+ RAM so 8GB phones save ~1.1GB while 12GB+ phones keep crisp signboards
+            android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
+            android.app.ActivityManager.MemoryInfo mi = new android.app.ActivityManager.MemoryInfo();
+            if (am != null) am.getMemoryInfo(mi);
+            boolean lowRam8GB = (mi.totalMem > 0 && mi.totalMem < 9200000000L);
 
+            // 2. Update [SystemSettings] in BOTH PC/PCSystemSettings.ini AND BmSystemSettings.ini!
             java.util.Map<String, String> kv = new java.util.LinkedHashMap<>();
-            // Shadows
+            // Rocksteady PC master draw-call & shadow buckets (PCSystemSettings.ini overrides BmSystemSettings.ini!)
+            kv.put("ShadowQuality", (shT <= 1) ? "0" : (shT == 2 ? "1" : "2"));
+            kv.put("LevelOfDetail", (lodT <= 1) ? "0" : (lodT == 2 ? "1" : "2"));
+            kv.put("TextureResolution", (lowRam8GB && lodT <= 1) ? "0" : (lodT >= 3 ? "2" : "1"));
+            kv.put("Antialiasing", (litT == 0) ? "0" : "1");
+
+            // Shadows + UE3 CSM CPU screen-radius culler
             kv.put("DynamicShadows", (shT == 0) ? "False" : "True");
             kv.put("LightEnvironmentShadows", (shT <= 1) ? "False" : "True");
-            kv.put("MinShadowResolution", (shT <= 1) ? "64" : (shT == 2 ? "128" : "256"));
-            kv.put("MaxShadowResolution", (shT == 0) ? "128" : (shT == 1 ? "256" : (shT == 2 ? "512" : (shT == 3 ? "1024" : "2048"))));
+            kv.put("CompositeDynamicLights", (shT <= 2) ? "True" : "False");
+            kv.put("MinShadowResolution", "32");
+            kv.put("MaxShadowResolution", (shT == 0) ? "256" : (shT == 1 ? "512" : (shT == 2 ? "1024" : "2048")));
             kv.put("MaxWholeSceneDominantShadowResolution", (shT == 0) ? "256" : (shT == 1 ? "512" : (shT == 2 ? "1024" : "2048")));
-            kv.put("ShadowTexelsPerPixel", (shT == 0) ? "0.350000" : (shT == 1 ? "0.550000" : (shT == 2 ? "0.900000" : (shT == 3 ? "1.273240" : "2.000000"))));
+            kv.put("ShadowFadeResolution", (shT <= 1) ? "160" : (shT == 2 ? "96" : "64"));
+            kv.put("MinScreenRadiusForCSMDepth", (shT == 0) ? "0.200000" : (shT == 1 ? "0.120000" : (shT == 2 ? "0.070000" : "0.040000")));
 
-            // World LOD & Draw Distance
-            kv.put("MaxDrawDistanceScale", (lodT == 0) ? "0.450000" : (lodT == 1 ? "0.650000" : (lodT == 2 ? "0.850000" : (lodT == 3 ? "1.000000" : "1.150000"))));
+            // World Draw-Call Culling + Crisp Signboards
+            kv.put("MaxDrawDistanceScale", (lodT == 0) ? "0.420000" : (lodT == 1 ? "0.600000" : (lodT == 2 ? "0.800000" : (lodT == 3 ? "0.920000" : "1.000000"))));
             kv.put("SkeletalMeshLODBias", (lodT == 0) ? "2" : (lodT == 1 ? "1" : "0"));
-            kv.put("DetailMode", (lodT <= 1) ? "0" : (lodT == 2 ? "1" : "2"));
-            kv.put("MaxAnisotropy", (lodT == 0) ? "2" : (lodT <= 2 ? "4" : (lodT == 3 ? "8" : "16")));
+            kv.put("DetailMode", (lodT == 0) ? "0" : (lodT == 1 ? "1" : "2"));
+            kv.put("MaxAnisotropy", (lodT <= 1) ? "4" : (lodT == 2 ? "8" : "16"));
+            kv.put("PoolSize", lowRam8GB ? ((lodT == 0) ? "384" : (lodT == 1 ? "512" : "768")) : ((lodT <= 1) ? "768" : (lodT == 2 ? "1024" : "1536")));
+            kv.put("OnlyStreamInTextures", lowRam8GB ? "True" : "False");
 
-            // Lighting & AO
+            // Lighting + UE3 Point/Spot Light CPU screen-radius culler (keeps FogVolumes & Bloom True for smooth sky!)
             kv.put("DynamicLights", "True");
-            kv.put("CompositeDynamicLights", (litT <= 1) ? "True" : "False");
-            kv.put("SHSecondaryLighting", (litT <= 1) ? "False" : "True");
-            kv.put("AmbientOcclusion", (aoOn == 1) ? "True" : "False");
-            kv.put("Bloom", (bloomOn == 1) ? "True" : "False");
-            kv.put("DepthOfField", (dofOn == 1) ? "True" : "False");
-            kv.put("MotionBlur", (mbOn == 1) ? "True" : "False");
-            kv.put("LensFlares", (litT <= 1) ? "False" : "True");
+            kv.put("MinScreenRadiusForLights", (litT == 0) ? "0.140000" : (litT == 1 ? "0.090000" : (litT == 2 ? "0.050000" : "0.030000")));
+            kv.put("AmbientOcclusion", (litT <= 1) ? "False" : "True");
+            kv.put("bAllowLightShafts", (litT <= 1) ? "False" : "True");
+            kv.put("FogVolumes", "True");
+            kv.put("Bloom", "True");
+            kv.put("MotionBlur", (litT >= 3) ? "True" : "False");
+            kv.put("DepthOfField", (litT >= 3) ? "True" : "False");
+            kv.put("Distortion", (litT == 0) ? "False" : "True");
 
-            // Particles, Decals & Fog
+            // Particles / Debris / Cloth
             kv.put("ParticleLODBias", (partT == 0) ? "3" : (partT == 1 ? "2" : (partT == 2 ? "1" : "0")));
             kv.put("StaticDecals", (partT == 0) ? "False" : "True");
             kv.put("DynamicDecals", (partT <= 1) ? "False" : "True");
-            kv.put("UnbatchedDecals", (partT <= 2) ? "False" : "True");
-            kv.put("Distortion", (partT <= 1) ? "False" : "True");
-            kv.put("DropParticleDistortion", (partT <= 2) ? "True" : "False");
-            kv.put("FogVolumes", (fogOn == 1) ? "True" : "False");
+            kv.put("ApexClothingAvgSimFrequencyWindow", (partT <= 1) ? "30" : "60");
+            kv.put("bEnableInteractivePaperDebris", "False");
+            kv.put("bEnableInteractiveSmoke", "False");
 
-            byte[] raw = java.nio.file.Files.readAllBytes(iniFile.toPath());
-            String content = new String(raw, java.nio.charset.StandardCharsets.UTF_8);
-            String lineSep = content.contains("" + (char)13 + (char)10) ? ("" + (char)13 + (char)10) : ("" + (char)10);
-            String[] lines = content.split((char)13 + "?" + (char)10, -1);
+            String[] relTargets = new String[] {
+                "BmGame/Config/PC/PCSystemSettings.ini",
+                "BmGame/Config/BmSystemSettings.ini"
+            };
+            for (String rel : relTargets) {
+                java.io.File iniFile = new java.io.File(gameDir, rel);
+                if (!iniFile.exists()) continue;
+                iniFile.setWritable(true);
+                java.util.List<String> lines = new java.util.ArrayList<>();
+                java.io.BufferedReader br = new java.io.BufferedReader(new java.io.FileReader(iniFile));
+                String ln;
+                while ((ln = br.readLine()) != null) lines.add(ln);
+                br.close();
 
-            java.util.Set<String> written = new java.util.HashSet<>();
-            StringBuilder out = new StringBuilder(content.length() + 512);
-            boolean inMain = false;
-
-            for (int i = 0; i < lines.length; i++) {
-                String ln = lines[i];
-                String tr = ln.trim();
-                if (tr.startsWith("[") && tr.endsWith("]")) {
-                    if (inMain) {
-                        for (java.util.Map.Entry<String, String> e : kv.entrySet()) {
-                            if (!written.contains(e.getKey().toLowerCase())) {
-                                out.append(e.getKey()).append("=").append(e.getValue()).append(lineSep);
-                            }
-                        }
+                boolean inMainSys = false;
+                java.util.HashSet<String> written = new java.util.HashSet<>();
+                int insertIdx = -1;
+                for (int i = 0; i < lines.size(); i++) {
+                    String tr = lines.get(i).trim();
+                    if (tr.startsWith("[") && tr.endsWith("]")) {
+                        if (inMainSys && insertIdx < 0) insertIdx = i;
+                        inMainSys = tr.equalsIgnoreCase("[SystemSettings]");
+                        continue;
                     }
-                    inMain = tr.equalsIgnoreCase("[SystemSettings]");
-                    out.append(ln);
-                    if (i + 1 < lines.length) out.append(lineSep);
-                    continue;
-                }
-                if (inMain) {
+                    if (!inMainSys) continue;
                     int eq = tr.indexOf('=');
-                    if (eq > 0 && !tr.startsWith(";") && !tr.startsWith("#")) {
+                    if (eq > 0 && !tr.startsWith(";")) {
                         String k = tr.substring(0, eq).trim();
-                        for (java.util.Map.Entry<String, String> e : kv.entrySet()) {
-                            if (e.getKey().equalsIgnoreCase(k)) {
-                                ln = e.getKey() + "=" + e.getValue();
-                                written.add(e.getKey().toLowerCase());
-                                break;
-                            }
+                        if (kv.containsKey(k)) {
+                            lines.set(i, k + "=" + kv.get(k));
+                            written.add(k);
                         }
                     }
                 }
-                out.append(ln);
-                if (i + 1 < lines.length) out.append(lineSep);
+                if (insertIdx < 0) insertIdx = lines.size();
+                for (java.util.Map.Entry<String, String> e : kv.entrySet()) {
+                    if (!written.contains(e.getKey())) {
+                        lines.add(insertIdx++, e.getKey() + "=" + e.getValue());
+                    }
+                }
+                java.io.BufferedWriter bw = new java.io.BufferedWriter(new java.io.FileWriter(iniFile, false));
+                for (String outLn : lines) {
+                    bw.write(outLn);
+                    bw.write(10);
+                }
+                bw.close();
             }
-
-            java.io.FileOutputStream fos = new java.io.FileOutputStream(iniFile, false);
-            fos.write(out.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            fos.getFD().sync();
-            fos.close();
         } catch (Exception ignored) {}
     }
 

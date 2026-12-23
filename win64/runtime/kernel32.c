@@ -2610,3 +2610,72 @@ void I_kernel32_dll_AddVectoredExceptionHandler(CPU *c) {
 void I_kernel32_dll_RemoveVectoredExceptionHandler(CPU *c) {
     RET(1);
 }
+
+
+/* Native ARM64 64-bit LZ4_decompress_fast for BatmanAK .upk streaming (F_14110c530) */
+int32_t rt_lz4_decompress_fast(const uint8_t *restrict src, uint8_t *restrict dst, int32_t originalSize) {
+    if (__builtin_expect(originalSize < 0 || !src || !dst, 0)) return -1;
+    if (__builtin_expect(originalSize == 0, 0)) return (*src == 0) ? 1 : -1;
+    const uint8_t *ip = src;
+    uint8_t *op = dst;
+    uint8_t *const oend = dst + originalSize;
+    uint8_t *const oend8 = (originalSize >= 8) ? (oend - 8) : dst;
+    uint8_t *const oend16 = (originalSize >= 16) ? (oend - 16) : dst;
+
+    for (;;) {
+        uint32_t token = *ip++;
+        size_t lit_len = token >> 4;
+        if (lit_len == 15) {
+            uint8_t s;
+            do { s = *ip++; lit_len += s; } while (s == 255);
+        }
+        uint8_t *cpy = op + lit_len;
+        if (__builtin_expect(cpy >= oend, 0)) {
+            if (cpy != oend) return -1;
+            __builtin_memcpy(op, ip, lit_len);
+            ip += lit_len;
+            break;
+        }
+        if (lit_len <= 16 && op <= oend16) {
+            __builtin_memcpy(op, ip, 16);
+        } else {
+            __builtin_memcpy(op, ip, lit_len);
+        }
+        ip += lit_len;
+        op = cpy;
+
+        uint16_t offset = 0;
+        __builtin_memcpy(&offset, ip, 2);
+        ip += 2;
+        const uint8_t *match = op - offset;
+        if (__builtin_expect(offset == 0 || match < dst, 0)) return -1;
+
+        size_t mlen = token & 0x0Fu;
+        if (mlen == 15) {
+            uint8_t s;
+            do { s = *ip++; mlen += s; } while (s == 255);
+        }
+        mlen += 4;
+        uint8_t *mcpy = op + mlen;
+        if (__builtin_expect(mcpy > oend, 0)) return -1;
+
+        if (__builtin_expect(offset >= 8 && mcpy <= oend8, 1)) {
+            do {
+                uint64_t v;
+                __builtin_memcpy(&v, match, 8);
+                __builtin_memcpy(op, &v, 8);
+                op += 8;
+                match += 8;
+            } while (op < mcpy);
+            op = mcpy;
+        } else if (offset == 1) {
+            __builtin_memset(op, *match, mlen);
+            op = mcpy;
+        } else {
+            while (op < mcpy) *op++ = *match++;
+        }
+        if (__builtin_expect(op == oend, 0)) break;
+    }
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+    return (int32_t)(ip - src);
+}
