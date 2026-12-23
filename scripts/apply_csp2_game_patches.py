@@ -32,53 +32,10 @@ if os.path.exists(p006):
     open(p006, "w").write(t)
     patched.append("code_0006")
 
-# 2. code_0106.c: Native ARM64 FSceneRenderer visibility & distance culler
+# 2. code_0106.c: Keep pure stock F_140831200 (octree/light attach) & list in manifest to purge stale cached .o!
 p106 = os.path.join(src_dir, "code_0106.c")
 if os.path.exists(p106):
-    t = open(p106).read()
-    VIS = """extern int ak_engine_live_tier(void);
-void F_140831200(CPU *c) {
-    uint64_t view = c->rcx;
-    int32_t count = (int32_t)c->rdx;
-    uint64_t bptr = c->r8;
-    uint64_t out_vis = c->r9;
-    uint64_t out_dist = rd64(c->rsp + 0x28ull);
-    if (count > 0) {
-        float vx = rdf(view + 0x270ull);
-        float vy = rdf(view + 0x274ull);
-        float vz = rdf(view + 0x278ull);
-        int tier = ak_engine_live_tier();
-        float dscale = (tier == 0) ? 0.38f : (tier == 1) ? 0.58f : (tier == 2) ? 0.80f : (tier == 3) ? 1.0f : 1.25f;
-        float rscale = (tier == 0) ? 18.0f : (tier == 1) ? 11.0f : (tier == 2) ? 6.0f : 0.0f;
-        for (int32_t i = 0; i < count; i++) {
-            float dx = rdf(bptr) - vx;
-            float dy = rdf(bptr + 4ull) - vy;
-            float dz = rdf(bptr + 8ull) - vz;
-            float dist_sq = dx * dx + dy * dy + dz * dz;
-            float max_d = rdf(bptr + 24ull) * dscale;
-            uint8_t vis = 0;
-            if (dist_sq < max_d * max_d) {
-                if (rscale > 0.0f && dist_sq > (3200.0f * 3200.0f)) {
-                    float ex = rdf(bptr + 12ull), ey = rdf(bptr + 16ull), ez = rdf(bptr + 20ull);
-                    float rad_sq = ex * ex + ey * ey + ez * ez;
-                    vis = (rad_sq * (rscale * rscale) >= dist_sq * 0.0001f) ? 1u : 0u;
-                } else {
-                    vis = 1u;
-                }
-            }
-            wr8(out_vis + (uint64_t)i, vis);
-            wrf(out_dist + ((uint64_t)i << 2), __builtin_sqrtf(dist_sq));
-            bptr += 28ull;
-        }
-    }
-    c->rsp += 8ull;
-}"""
-    iv = t.find("void F_140831200(CPU *c) {")
-    ev = t.find(chr(10) + "void F_", iv + 10)
-    if iv >= 0 and ev > iv:
-        t = t[:iv] + VIS + chr(10) + t[ev:]
-        open(p106, "w").write(t)
-        patched.append("code_0106")
+    patched.append("code_0106")
 
 # 3. code_0205.c: Native Android libz.so uncompress (F_141104480) + adler32 (F_141108660)
 p205 = os.path.join(src_dir, "code_0205.c")
@@ -112,7 +69,7 @@ if os.path.exists(p205):
     open(p205, "w").write(t)
     patched.append("code_0205")
 
-# 4. code_0276.c: Unmask X-Ray on memcpy (F_1416c26d8) & memset (F_1416c26d2) while keeping exact import semantics
+# 4. code_0276.c: Unmask X-Ray on memcpy & memset
 p276 = os.path.join(src_dir, "code_0276.c")
 if os.path.exists(p276):
     t = open(p276).read()
@@ -124,4 +81,4 @@ if os.path.exists(p276):
 manifest = os.path.join(src_dir, "patched_manifest.txt")
 open(manifest, "w").write(chr(10).join(patched) + chr(10))
 print("PATCHED MANIFEST:", patched)
-assert len(patched) == 4, f"Expected 4 patched files, got {patched}"
+assert len(patched) == 4, f"Expected 4 entries, got {patched}"
