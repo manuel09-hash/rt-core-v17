@@ -2467,53 +2467,10 @@ void ak_engine_apply_ue3_ram(void) {
     if (!g_ak_boot_presented) return;
     float cur_d = *(volatile float *)(uintptr_t)0x1431917fcull;
     if (cur_d <= 0.05f || cur_d > 100.0f) return;
-    if (__builtin_expect(g_ak_orig_dist_scale <= 0.05f, 0)) g_ak_orig_dist_scale = cur_d;
-    uint8_t s = g_ak_ecfg.shadows; if (s > 4) s = 4;
-    uint8_t l = g_ak_ecfg.lod; if (l > 4) l = 4;
-    uint8_t li = g_ak_ecfg.lighting; if (li > 4) li = 4;
-    uint8_t p = g_ak_ecfg.particles; if (p > 4) p = 4;
-    /* 1. Shadows */
-    *(volatile uint32_t *)(uintptr_t)0x143191910ull = (s == 0) ? 0u : 1u;
-    *(volatile uint32_t *)(uintptr_t)0x143191914ull = (s <= 1) ? 0u : 1u;
-    static const uint32_t k_shq[5] = { 0u, 0u, 1u, 2u, 3u };
-    *(volatile uint32_t *)(uintptr_t)0x143191db4ull = *(k_shq + s);
-    /* 2. World LOD & Distance */
-    static const int32_t k_det[5] = { 0, 0, 1, 2, 2 };
-    static const int32_t k_sklod[5] = { 3, 2, 1, 0, 0 };
-    static const float k_dd[5] = { 0.42f, 0.60f, 0.78f, 0.95f, 1.10f };
-    static const float k_mlod[5] = { 0.45f, 0.65f, 0.85f, 1.00f, 1.20f };
-    *(volatile int32_t *)(uintptr_t)0x1431917f8ull = *(k_det + l);
-    *(volatile uint32_t *)(uintptr_t)0x143191db8ull = (uint32_t)*(k_det + l);
-    *(volatile uint32_t *)(uintptr_t)0x143191dbcull = (uint32_t)*(k_det + l);
-    *(volatile int32_t *)(uintptr_t)0x1431918acull = *(k_sklod + l);
-    *(volatile float *)(uintptr_t)0x1431917fcull = g_ak_orig_dist_scale * (*(k_dd + l));
-    *(volatile float *)(uintptr_t)0x143104760ull = *(k_mlod + l);
-    *(volatile float *)(uintptr_t)0x143104764ull = *(k_mlod + l);
-    *(volatile float *)(uintptr_t)0x143104768ull = *(k_mlod + l);
-    /* 3. Lighting Quality */
-    static const float k_lrad[5] = { 0.14f, 0.09f, 0.055f, 0.035f, 0.02f };
-    *(volatile uint32_t *)(uintptr_t)0x14319181cull = (li <= 2) ? 1u : 0u;
-    *(volatile float *)(uintptr_t)0x143104740ull = *(k_lrad + li);
-    /* 4. Particles & Cloth */
-    static const int32_t k_plod[5] = { 4, 2, 1, 0, 0 };
-    static const float k_pscl[5] = { 0.42f, 0.65f, 0.85f, 1.00f, 1.20f };
-    static const float k_apex[5] = { 0.25f, 0.50f, 0.75f, 1.00f, 1.25f };
-    *(volatile int32_t *)(uintptr_t)0x1431918b4ull = *(k_plod + p);
-    *(volatile float *)(uintptr_t)0x1431918b0ull = *(k_pscl + p);
-    *(volatile float *)(uintptr_t)0x14311bb98ull = *(k_apex + p);
-    *(volatile uint32_t *)(uintptr_t)0x143191dc0ull = 0u;
-    *(volatile uint32_t *)(uintptr_t)0x1431918a8ull = 1u;
-    /* 5..11. Direct Live Boolean Toggles */
-    *(volatile uint32_t *)(uintptr_t)0x143191dc4ull = g_ak_ecfg.rain ? 1u : 0u;
-    *(volatile uint32_t *)(uintptr_t)0x1431918a0ull = g_ak_ecfg.fog ? 1u : 0u;
-    *(volatile uint32_t *)(uintptr_t)0x143191dc8ull = g_ak_ecfg.fog ? 1u : 0u;
-    *(volatile uint32_t *)(uintptr_t)0x143191844ull = g_ak_ecfg.ao ? 1u : 0u;
-    *(volatile uint32_t *)(uintptr_t)0x143191850ull = g_ak_ecfg.bloom ? 1u : 0u;
-    *(volatile uint32_t *)(uintptr_t)0x143191840ull = g_ak_ecfg.dof ? 1u : 0u;
-    *(volatile uint32_t *)(uintptr_t)0x143191830ull = g_ak_ecfg.mblur ? 1u : 0u;
-    *(volatile uint32_t *)(uintptr_t)0x143191d8cull = g_ak_ecfg.mblur ? 1u : 0u;
-    *(volatile uint32_t *)(uintptr_t)0x143191858ull = g_ak_ecfg.postfx ? 1u : 0u;
-    *(volatile uint32_t *)(uintptr_t)0x14319189cull = g_ak_ecfg.postfx ? 1u : 0u;
+    /* Only touch 100% verified per-frame PostProcess booleans — never touch CSM/lighting bias! */
+*(volatile uint32_t *)(uintptr_t)0x143191850ull = g_ak_ecfg.bloom ? 1u : 0u;
+*(volatile uint32_t *)(uintptr_t)0x143191840ull = g_ak_ecfg.dof ? 1u : 0u;
+*(volatile uint32_t *)(uintptr_t)0x143191830ull = g_ak_ecfg.mblur ? 1u : 0u;
 }
 
 void ak_engine_poll_cfg(void) {

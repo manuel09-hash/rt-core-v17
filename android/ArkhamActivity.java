@@ -936,7 +936,7 @@ public class ArkhamActivity extends SDLActivity {
                 .withEndAction(() -> setVisibility(GONE)).start();
         }
 
-        boolean cmGod = false, cmCombat = false, cmGrapple = false, cmGadgets = false, cmBatmobile = false, cmCleanVfx = false, cmWalkCam = false, cmSaveConfirm = false;
+        boolean cmGod = false, cmCombat = false, cmGrapple = false, cmGadgets = false, cmBatmobile = false, cmCleanVfx = false, cmWalkCam = false, cmSaveConfirm = false, cmHideHud = false;
         int cmSpeedIdx = 2;
         String cmStatus = "Ready — tap any mod/cheat while in-game";
 
@@ -1259,40 +1259,12 @@ public class ArkhamActivity extends SDLActivity {
             String[] onOffNames = new String[]{"OFF", "ON"};
             int[] onOffVals = new int[]{0,1};
 
-            addSection("SHADOWS QUALITY (CPU HEAVY)");
-            addRow(tierNames, tierVals, engShadows, v -> {
-                engShadows = v; saveEngineCfg();
-                if (v == 0) runUe3Cmd("scale set DynamicShadows false | set Engine.LightComponent CastDynamicShadows false", null);
-                else {
-                    int sres = (v == 1) ? 256 : (v == 2) ? 512 : (v == 3) ? 1024 : 2048;
-                    runUe3Cmd("scale set DynamicShadows true | set Engine.LightComponent CastDynamicShadows true | scale set MaxShadowResolution " + sres, null);
-                }
-            });
-
-            addSection("WORLD LOD & DRAW DISTANCE (CPU HEAVY)");
-            addRow(tierNames, tierVals, engLod, v -> {
-                engLod = v; saveEngineCfg();
-                String dsc = (v == 0) ? "0.35" : (v == 1) ? "0.55" : (v == 2) ? "0.80" : (v == 3) ? "1.0" : "1.35";
-                int skb = (v == 0) ? 3 : (v == 1) ? 2 : (v == 2) ? 1 : (v == 3) ? 0 : -1;
-                int mlod = (v <= 0) ? 2 : (v == 1) ? 1 : 0;
-                runUe3Cmd("scale set MaxDrawDistanceScale " + dsc + " | scale set SkeletalMeshLODBias " + skb + " | set Engine.SkeletalMeshComponent MinLodModel " + mlod, null);
-            });
-
-            addSection("LIGHTING QUALITY");
-            addRow(tierNames, tierVals, engLighting, v -> {
-                engLighting = v; saveEngineCfg();
-                if (v == 0) runUe3Cmd("scale set DynamicLights false | scale set LightEnvironmentShadows false", null);
-                else if (v == 1) runUe3Cmd("scale set DynamicLights true | scale set LightEnvironmentShadows false", null);
-                else runUe3Cmd("scale set DynamicLights true | scale set LightEnvironmentShadows true", null);
-            });
-
-            addSection("PARTICLES & CLOTH (COMBAT / CAPE)");
-            addRow(tierNames, tierVals, engParticles, v -> {
-                engParticles = v; saveEngineCfg();
-                if (v == 0) runUe3Cmd("set Engine.ParticleSystemComponent bSuppressSpawning true | set Engine.SkeletalMesh ClothWindStrengthScale 0", null);
-                else if (v == 1) runUe3Cmd("set Engine.ParticleSystemComponent bSuppressSpawning false | set Engine.SkeletalMesh ClothWindStrengthScale 0", null);
-                else runUe3Cmd("set Engine.ParticleSystemComponent bSuppressSpawning false | set Engine.SkeletalMesh ClothWindStrengthScale 1", null);
-            });
+            TextView preNote = new TextView(act);
+            preNote.setText("Note: Potato -> Ultra tiers (Shadows, World LOD, Lighting & Particles) are configured pre-launch in the Launcher so UE3 never crashes detaching live meshes.");
+            preNote.setTextColor(0xFF94A3B8);
+            preNote.setTextSize(10);
+            preNote.setPadding(0, dp(4), 0, dp(6));
+            contentArea.addView(preNote);
 
             addSection("RAIN FX (LIVE RRAINCOMPONENT INTERCEPT)");
             addRow(onOffNames, onOffVals, fxRain, v -> {
@@ -1301,38 +1273,29 @@ public class ArkhamActivity extends SDLActivity {
                 else runUe3Cmd("set Engine.RRainComponent bHidden false | set Engine.RRainComponent ParticleCount 2500 | set Engine.RRainComponent CameraCullingDistance 6000 | set Engine.RRainComponent RockRainSettings.Density 1 | set Engine.RainMapComponent bHidden 0", null);
             });
 
-            addSection("VOLUMETRIC & FOG");
+            addSection("VOLUMETRIC & FOG (LIVE)");
             addRow(onOffNames, onOffVals, fxFog, v -> {
                 fxFog = v; saveEngineCfg();
-                if (v == 0) runUe3Cmd("set Engine.ExponentialHeightFogComponent bEnabled false | set Engine.HeightFogComponent bEnabled false | scale set FogVolumes false", null);
-                else runUe3Cmd("set Engine.ExponentialHeightFogComponent bEnabled true | set Engine.HeightFogComponent bEnabled true | scale set FogVolumes true", null);
+                if (v == 0) runUe3Cmd("set Engine.ExponentialHeightFogComponent bEnabled false | set Engine.HeightFogComponent bEnabled false", null);
+                else runUe3Cmd("set Engine.ExponentialHeightFogComponent bEnabled true | set Engine.HeightFogComponent bEnabled true", null);
             });
 
-            addSection("AMBIENT OCCLUSION (AO)");
-            addRow(onOffNames, onOffVals, fxAo, v -> {
-                fxAo = v; saveEngineCfg();
-                runUe3Cmd(v == 0 ? "scale set AmbientOcclusion false" : "scale set AmbientOcclusion true", null);
-            });
-
-            addSection("BLOOM");
+            addSection("BLOOM (LIVE)");
             addRow(onOffNames, onOffVals, fxBloom, v -> {
                 fxBloom = v; saveEngineCfg();
-                runUe3Cmd(v == 0 ? "scale set Bloom false | set Engine.PostProcessVolume Settings.bEnableBloom false" : "scale set Bloom true | set Engine.PostProcessVolume Settings.bEnableBloom true", null);
+                runUe3Cmd(v == 0 ? "set Engine.PostProcessVolume Settings.bEnableBloom false" : "set Engine.PostProcessVolume Settings.bEnableBloom true", null);
             });
 
-            addSection("DEPTH OF FIELD (DOF)");
+            addSection("DEPTH OF FIELD (DOF - LIVE)");
             addRow(onOffNames, onOffVals, fxDof, v -> {
                 fxDof = v; saveEngineCfg();
                 runUe3Cmd(v == 0 ? "set BmGame.R3rdPersonCamera Debug_TurnOffZoomDof 1" : "set BmGame.R3rdPersonCamera Debug_TurnOffZoomDof 0", null);
             });
 
-            addSection("MOTION BLUR");
-            addRow(onOffNames, onOffVals, fxMblur, v -> {
-                fxMblur = v; saveEngineCfg();
-                runUe3Cmd(v == 0 ? "scale set MotionBlur false" : "scale set MotionBlur true", null);
-            });
+            addSection("MOTION BLUR (LIVE)");
+            addRow(onOffNames, onOffVals, fxMblur, v -> { fxMblur = v; saveEngineCfg(); });
 
-            addSection("WORLD POSTFX & LENS FLARES");
+            addSection("WORLD POSTFX & COLOR GRADING (LIVE)");
             addRow(onOffNames, onOffVals, fxPost, v -> {
                 fxPost = v; saveEngineCfg();
                 if (v == 0) runUe3Cmd("set Engine.PostProcessEffect bUseWorldSettings false | set Materialeffect bShowInGame false | set PostProcessVolume bEnabled false | set Engine.PostProcessEffect bShowInGame true | set Engine.PostProcessEffect bAffectsLightingOnly false", null);
@@ -1395,6 +1358,15 @@ public class ArkhamActivity extends SDLActivity {
 
             addSection("BAT-SAVE ICON CONFIRMATION (SAVEGAMEHERE)");
             addRow(oo, ovs, cmSaveConfirm ? 1 : 0, v -> { cmSaveConfirm = (v == 1); selectTab(3); });
+
+            addSection("HIDE IN-GAME HUD (NUMPAD 6)");
+            addRow(oo, ovs, cmHideHud ? 1 : 0, v -> {
+                if ((v == 1) != cmHideHud) {
+                    cmHideHud = (v == 1);
+                    runUe3Cmd("ToggleHUD", "Hide HUD " + (cmHideHud ? "ON" : "OFF"));
+                }
+                selectTab(3);
+            });
 
             addSection("GOD MODE (INVINCIBLE)");
             addRow(oo, ovs, cmGod ? 1 : 0, v -> {

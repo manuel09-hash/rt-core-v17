@@ -84,7 +84,8 @@ public class LauncherActivity extends Activity {
     private Spinner driverSpinner, aspectSpinner, resSpinner, fpsSpinner, tierSpinner;
     private TextView pillExe, pillDriver, gameDirShort, envToggle;
     private EditText envEdit;
-    private boolean envExpanded = false;
+    private boolean envExpanded = false, tierDetailExpanded = false, tierUserReady = false;
+    private Spinner shSpinner, lodSpinner, litSpinner, partSpinner;
 
     private final List<DriverItem> drivers = new ArrayList<>();
     private final List<ResItem> resList = new ArrayList<>();
@@ -276,6 +277,75 @@ public class LauncherActivity extends Activity {
 
         grid2.addView(dirCard, colL);
         grid2.addView(bgCard, colR);
+
+        // --- Collapsible Per-Category Engine Tiers (Writes BmSystemSettings.ini Pre-Boot) ---
+        LinearLayout tierDetailCard = makeGlassCard();
+        TextView tdToggle = new TextView(this);
+        tdToggle.setText("CUSTOMIZE ENGINE TIERS (SHADOWS / LOD / LIGHT / FX)  ▸");
+        tdToggle.setTextColor(0xFF38BDF8);
+        tdToggle.setTextSize(11);
+        tdToggle.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        tdToggle.setPadding(0, dp(2), 0, dp(2));
+        tierDetailCard.addView(tdToggle);
+
+        LinearLayout tdBody = new LinearLayout(this);
+        tdBody.setOrientation(LinearLayout.VERTICAL);
+        tdBody.setVisibility(View.GONE);
+        LinearLayout.LayoutParams tdbLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        tdbLp.topMargin = dp(8);
+
+        List<String> catModes = java.util.Arrays.asList("Potato (Max FPS)", "Low", "Medium", "High", "Ultra");
+        int defMaster = getSharedPreferences(PREFS, MODE_PRIVATE).getInt(KEY_TIER, 2);
+
+        tdBody.addView(makeSectionLabel("SHADOWS QUALITY (BIGGEST FPS IMPACT)"));
+        shSpinner = makeGlassSpinner();
+        setupSpinner(shSpinner, catModes, "ak_cat_shadows", defMaster);
+        tdBody.addView(shSpinner);
+
+        TextView lLbl = makeSectionLabel("WORLD LOD & DRAW DISTANCE (CPU HEAVY)");
+        lLbl.setPadding(0, dp(8), 0, dp(4));
+        tdBody.addView(lLbl);
+        lodSpinner = makeGlassSpinner();
+        setupSpinner(lodSpinner, catModes, "ak_cat_lod", defMaster);
+        tdBody.addView(lodSpinner);
+
+        TextView liLbl = makeSectionLabel("LIGHTING & AMBIENT OCCLUSION");
+        liLbl.setPadding(0, dp(8), 0, dp(4));
+        tdBody.addView(liLbl);
+        litSpinner = makeGlassSpinner();
+        setupSpinner(litSpinner, catModes, "ak_cat_lit", defMaster);
+        tdBody.addView(litSpinner);
+
+        TextView pLbl = makeSectionLabel("PARTICLES, DECALS & FOG");
+        pLbl.setPadding(0, dp(8), 0, dp(4));
+        tdBody.addView(pLbl);
+        partSpinner = makeGlassSpinner();
+        setupSpinner(partSpinner, catModes, "ak_cat_part", defMaster);
+        tdBody.addView(partSpinner);
+
+        tierDetailCard.addView(tdBody, tdbLp);
+        tdToggle.setOnClickListener(v -> {
+            tierDetailExpanded = !tierDetailExpanded;
+            tdBody.setVisibility(tierDetailExpanded ? View.VISIBLE : View.GONE);
+            tdToggle.setText(tierDetailExpanded
+                    ? "CUSTOMIZE ENGINE TIERS (SHADOWS / LOD / LIGHT / FX)  ▾"
+                    : "CUSTOMIZE ENGINE TIERS (SHADOWS / LOD / LIGHT / FX)  ▸");
+        });
+        root.addView(tierDetailCard);
+
+        tierSpinner.post(() -> tierUserReady = true);
+        tierSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> p, View v, int pos, long id) {
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit().putInt(KEY_TIER, pos).apply();
+                if (!tierUserReady) return;
+                if (shSpinner != null) shSpinner.setSelection(pos);
+                if (lodSpinner != null) lodSpinner.setSelection(pos);
+                if (litSpinner != null) litSpinner.setSelection(pos);
+                if (partSpinner != null) partSpinner.setSelection(pos);
+            }
+            @Override public void onNothingSelected(AdapterView<?> p) {}
+        });
 
         // --- Collapsible Custom Env Vars Card ---
         LinearLayout envCard = makeGlassCard();
@@ -610,6 +680,110 @@ public class LauncherActivity extends Activity {
         }
     }
 
+    private void applyPreBootSystemSettings(String gameDir, int shT, int lodT, int litT, int partT) {
+        try {
+            // 1. Write arkham_engine.cfg initial toggles matching tier
+            java.io.File cfgDir = new java.io.File("/sdcard/Download/ArkhamKnightRecomp");
+            cfgDir.mkdirs();
+            int fogOn = (partT == 0) ? 0 : 1;
+            int aoOn = (litT <= 1) ? 0 : 1;
+            int bloomOn = (litT == 0) ? 0 : 1;
+            int dofOn = (litT <= 1) ? 0 : 1;
+            int mbOn = (litT <= 2) ? 0 : 1;
+            String ecfg = shT + " " + lodT + " " + litT + " " + partT + " 1 " + fogOn + " " + aoOn + " " + bloomOn + " " + dofOn + " " + mbOn + " 1" + (char)10;
+            java.io.FileOutputStream efos = new java.io.FileOutputStream(new java.io.File(cfgDir, "arkham_engine.cfg"), false);
+            efos.write(ecfg.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            efos.getFD().sync();
+            efos.close();
+
+            // 2. Update [SystemSettings] in <gameDir>/BmGame/Config/BmSystemSettings.ini
+            java.io.File iniFile = new java.io.File(gameDir, "BmGame/Config/BmSystemSettings.ini");
+            if (!iniFile.exists()) return;
+            iniFile.setWritable(true);
+
+            java.util.Map<String, String> kv = new java.util.LinkedHashMap<>();
+            // Shadows
+            kv.put("DynamicShadows", (shT == 0) ? "False" : "True");
+            kv.put("LightEnvironmentShadows", (shT <= 1) ? "False" : "True");
+            kv.put("MinShadowResolution", (shT <= 1) ? "64" : (shT == 2 ? "128" : "256"));
+            kv.put("MaxShadowResolution", (shT == 0) ? "128" : (shT == 1 ? "256" : (shT == 2 ? "512" : (shT == 3 ? "1024" : "2048"))));
+            kv.put("MaxWholeSceneDominantShadowResolution", (shT == 0) ? "256" : (shT == 1 ? "512" : (shT == 2 ? "1024" : "2048")));
+            kv.put("ShadowTexelsPerPixel", (shT == 0) ? "0.350000" : (shT == 1 ? "0.550000" : (shT == 2 ? "0.900000" : (shT == 3 ? "1.273240" : "2.000000"))));
+
+            // World LOD & Draw Distance
+            kv.put("MaxDrawDistanceScale", (lodT == 0) ? "0.450000" : (lodT == 1 ? "0.650000" : (lodT == 2 ? "0.850000" : (lodT == 3 ? "1.000000" : "1.150000"))));
+            kv.put("SkeletalMeshLODBias", (lodT == 0) ? "2" : (lodT == 1 ? "1" : "0"));
+            kv.put("DetailMode", (lodT <= 1) ? "0" : (lodT == 2 ? "1" : "2"));
+            kv.put("MaxAnisotropy", (lodT == 0) ? "2" : (lodT <= 2 ? "4" : (lodT == 3 ? "8" : "16")));
+
+            // Lighting & AO
+            kv.put("DynamicLights", "True");
+            kv.put("CompositeDynamicLights", (litT <= 1) ? "True" : "False");
+            kv.put("SHSecondaryLighting", (litT <= 1) ? "False" : "True");
+            kv.put("AmbientOcclusion", (aoOn == 1) ? "True" : "False");
+            kv.put("Bloom", (bloomOn == 1) ? "True" : "False");
+            kv.put("DepthOfField", (dofOn == 1) ? "True" : "False");
+            kv.put("MotionBlur", (mbOn == 1) ? "True" : "False");
+            kv.put("LensFlares", (litT <= 1) ? "False" : "True");
+
+            // Particles, Decals & Fog
+            kv.put("ParticleLODBias", (partT == 0) ? "3" : (partT == 1 ? "2" : (partT == 2 ? "1" : "0")));
+            kv.put("StaticDecals", (partT == 0) ? "False" : "True");
+            kv.put("DynamicDecals", (partT <= 1) ? "False" : "True");
+            kv.put("UnbatchedDecals", (partT <= 2) ? "False" : "True");
+            kv.put("Distortion", (partT <= 1) ? "False" : "True");
+            kv.put("DropParticleDistortion", (partT <= 2) ? "True" : "False");
+            kv.put("FogVolumes", (fogOn == 1) ? "True" : "False");
+
+            byte[] raw = java.nio.file.Files.readAllBytes(iniFile.toPath());
+            String content = new String(raw, java.nio.charset.StandardCharsets.UTF_8);
+            String lineSep = content.contains("" + (char)13 + (char)10) ? ("" + (char)13 + (char)10) : ("" + (char)10);
+            String[] lines = content.split((char)13 + "?" + (char)10, -1);
+
+            java.util.Set<String> written = new java.util.HashSet<>();
+            StringBuilder out = new StringBuilder(content.length() + 512);
+            boolean inMain = false;
+
+            for (int i = 0; i < lines.length; i++) {
+                String ln = lines[i];
+                String tr = ln.trim();
+                if (tr.startsWith("[") && tr.endsWith("]")) {
+                    if (inMain) {
+                        for (java.util.Map.Entry<String, String> e : kv.entrySet()) {
+                            if (!written.contains(e.getKey().toLowerCase())) {
+                                out.append(e.getKey()).append("=").append(e.getValue()).append(lineSep);
+                            }
+                        }
+                    }
+                    inMain = tr.equalsIgnoreCase("[SystemSettings]");
+                    out.append(ln);
+                    if (i + 1 < lines.length) out.append(lineSep);
+                    continue;
+                }
+                if (inMain) {
+                    int eq = tr.indexOf('=');
+                    if (eq > 0 && !tr.startsWith(";") && !tr.startsWith("#")) {
+                        String k = tr.substring(0, eq).trim();
+                        for (java.util.Map.Entry<String, String> e : kv.entrySet()) {
+                            if (e.getKey().equalsIgnoreCase(k)) {
+                                ln = e.getKey() + "=" + e.getValue();
+                                written.add(e.getKey().toLowerCase());
+                                break;
+                            }
+                        }
+                    }
+                }
+                out.append(ln);
+                if (i + 1 < lines.length) out.append(lineSep);
+            }
+
+            java.io.FileOutputStream fos = new java.io.FileOutputStream(iniFile, false);
+            fos.write(out.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            fos.getFD().sync();
+            fos.close();
+        } catch (Exception ignored) {}
+    }
+
     private void launchGame() {
         String envTxt = envEdit.getText().toString();
         getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_ENV, envTxt).apply();
@@ -620,6 +794,19 @@ public class LauncherActivity extends Activity {
         ResItem r = (rPos >= 0 && rPos < resList.size()) ? resList.get(rPos) : resList.get(0);
         int fPos = fpsSpinner.getSelectedItemPosition();
         FpsItem f = (fPos >= 0 && fPos < fpsList.size()) ? fpsList.get(fPos) : fpsList.get(0);
+
+        int shT = shSpinner != null ? shSpinner.getSelectedItemPosition() : 2;
+        int lodT = lodSpinner != null ? lodSpinner.getSelectedItemPosition() : 2;
+        int litT = litSpinner != null ? litSpinner.getSelectedItemPosition() : 2;
+        int partT = partSpinner != null ? partSpinner.getSelectedItemPosition() : 2;
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+            .putInt("ak_cat_shadows", shT)
+            .putInt("ak_cat_lod", lodT)
+            .putInt("ak_cat_lit", litT)
+            .putInt("ak_cat_part", partT)
+            .apply();
+        String chosenGameDir = getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_GAME_DIR, DEFAULT_GAME_DIR);
+        applyPreBootSystemSettings(chosenGameDir, shT, lodT, litT, partT);
 
         Intent intent = new Intent(this, ArkhamActivity.class);
         intent.putExtra("ARKHAM_TIER", tierSpinner != null ? tierSpinner.getSelectedItemPosition() : 2);
