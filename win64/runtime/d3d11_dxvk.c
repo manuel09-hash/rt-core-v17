@@ -1,6 +1,8 @@
 #include <stdint.h>
+#include "ak_reflex2_shared.h"
+extern AkWarpSharedState g_ak_warp_shared;
 volatile uint64_t g_arkham_present_frames = 0;
-static uint64_t (*ak_pfn_zfg_frames)(void) = NULL;
+static int ak_shared_bound = 0;
 static uint64_t ak_last_zfg_frames = 0;
 // d3d11.dll and dxgi.dll on DXMT, a Direct3D 11 implementation for Metal built as native libraries (dxmt/dxmt.mk),
 // for a game that imports them (D3D11_BACKEND = dxmt in its Makefile).
@@ -669,8 +671,7 @@ static int call_known_function(CPU *c, uint64_t target) {
         __atomic_fetch_add(&ak_prof_present_t, _now - _t0, __ATOMIC_RELAXED);
         ak_inval_cache_c(c, NULL);
         __atomic_fetch_add(&g_arkham_present_frames, 1, __ATOMIC_RELAXED);
-        if (!ak_pfn_zfg_frames) ak_pfn_zfg_frames = (uint64_t(*)(void))dlsym(RTLD_DEFAULT, "ak_zfg_get_gen_frames");
-        if (ak_pfn_zfg_frames) { uint64_t _zf = ak_pfn_zfg_frames(); if (_zf > ak_last_zfg_frames) { __atomic_fetch_add(&g_arkham_present_frames, _zf - ak_last_zfg_frames, __ATOMIC_RELAXED); ak_last_zfg_frames = _zf; } }
+        if (!ak_shared_bound) { void *_h = dlopen("libdxvk_dxgi.so", RTLD_NOLOAD | RTLD_LAZY); if (_h) { void (*_b)(void*) = (void(*)(void*))dlsym(_h, "ak_zfg_bind_shared"); if (_b) { _b((void*)&g_ak_warp_shared); ak_shared_bound = 1; } } }
         if (++ak_prof_frames >= 60) {
             if (ak_prof_last_t) {
                 double to_ms = 1000.0 / (double)ak_rd_frq();

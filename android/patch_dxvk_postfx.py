@@ -33,6 +33,7 @@ if os.path.exists(wsi_p):
             print("OK [A] Native ANativeWindow swapchain enabled!")
 
 # B. Wire REAL ZeroFGLabs/ZeroFG v1.3.0 into dxvk_presenter.cpp
+shutil.copy("../android/ak_reflex2_shared.h", "src/dxvk/ak_reflex2_shared.h")
 shutil.copy("../android/ak_zerofg_bridge.h", "src/dxvk/ak_zerofg_bridge.h")
 shutil.copy("../android/ak_zerofg_bridge.cpp", "src/dxvk/ak_zerofg_bridge.cpp")
 
@@ -99,7 +100,9 @@ if "akUpscaler" not in hs:
         "      float      akShadowLift;" + NL +
         "      float      akSharpness;" + NL +
         "      float      akFakeHdr;" + NL +
-        "      float      akUpSharp;"
+        "      float      akUpSharp;" + NL +
+        "      float      akWarpX;" + NL +
+        "      float      akWarpY;"
     )
     open(hdr_p, "w").write(hs)
 
@@ -108,6 +111,7 @@ if "akReadPostFx" not in cs:
     helper = """
 #include <cstdio>
 #include <cstdlib>
+extern "C" void ak_zfg_eval_frame_warp(float* outDx, float* outDy, uint32_t* outFlags);
 namespace {
 struct AkPostFxCfg {
   uint32_t upscaler = 0, zerofg = 0, aa = 0, tone = 0;
@@ -143,7 +147,9 @@ static AkPostFxCfg akReadPostFx() {
         m.group(1) + NL +
         "    auto akfx = akReadPostFx();" + NL +
         "    args.akUpscaler   = akfx.upscaler;" + NL +
-        "    args.akFlags      = (akfx.aa & 3u) | ((akfx.tone & 7u) << 2);" + NL +
+        "    float r2Dx = 0.f, r2Dy = 0.f; uint32_t r2Fl = 0u;" + NL +
+        "    ak_zfg_eval_frame_warp(&r2Dx, &r2Dy, &r2Fl);" + NL +
+        "    args.akFlags      = (akfx.aa & 3u) | ((akfx.tone & 7u) << 2) | r2Fl;" + NL +
         "    args.akBrightness = akfx.br;" + NL +
         "    args.akContrast   = akfx.co;" + NL +
         "    args.akSaturation = akfx.sa;" + NL +
@@ -153,7 +159,9 @@ static AkPostFxCfg akReadPostFx() {
         "    args.akShadowLift = akfx.sl;" + NL +
         "    args.akSharpness  = akfx.sh;" + NL +
         "    args.akFakeHdr    = akfx.hdr;" + NL +
-        "    args.akUpSharp    = akfx.upSh;"
+        "    args.akUpSharp    = akfx.upSh;" + NL +
+        "    args.akWarpX      = r2Dx;" + NL +
+        "    args.akWarpY      = r2Dy;"
     )
     cs = cs[:m.start()] + fill + cs[m.end():]
     open(cpp_p, "w").write(cs)
@@ -175,7 +183,9 @@ if "ak_upscaler" not in cms:
         "  float ak_shadow_lift;" + NL +
         "  float ak_sharpness;" + NL +
         "  float ak_fake_hdr;" + NL +
-        "  float ak_up_sharp;"
+        "  float ak_up_sharp;" + NL +
+        "  float ak_warp_x;" + NL +
+        "  float ak_warp_y;"
     )
     open(comm_p, "w").write(cms)
 
@@ -183,6 +193,35 @@ if "ak_upscaler" not in cms:
 fs = open(frag_p).read()
 if "akSampleSGSR1" not in fs:
     real_shaders = """
+vec2 akReflex2Coord(vec2 cIn, ivec2 maxP) {
+  if (((ak_flags >> 5u) & 1u) == 0u) return cIn;
+  if (abs(ak_warp_x) < 0.0004 && abs(ak_warp_y) < 0.0004) return cIn;
+  vec2 ext = vec2(maxP + ivec2(1) - src_offset);
+  vec2 uv = (cIn - vec2(src_offset)) / max(ext, vec2(1.0));
+  float shield = float((ak_flags >> 8u) & 255u) / 255.0;
+  vec2 dc = vec2((uv.x - 0.50) * 1.35, uv.y - 0.62);
+  float rIn = 0.08 + shield * 0.22;
+  float w = (shield > 0.01) ? smoothstep(rIn, rIn + 0.26, length(dc)) : 1.0;
+  vec2 p = uv * 2.0 - 1.0;
+  vec2 a = vec2(ak_warp_x, ak_warp_y) * w * 1.55;
+  float den = max(1.0 - dot(p, a) * 0.45, 0.35);
+  vec2 suv = 0.5 + 0.5 * ((p + a) / den);
+  uint em = (ak_flags >> 6u) & 3u;
+  if (suv.x < 0.0 || suv.x > 1.0 || suv.y < 0.0 || suv.y > 1.0) {
+    if (em == 1u) {
+      suv = clamp(suv, vec2(0.0), vec2(1.0));
+    } else {
+      if (em == 2u) {
+        float ign = fract(52.9829189 * fract(dot(cIn, vec2(0.06711056, 0.00583715)))) - 0.5;
+        suv += vec2(ign * 0.018);
+      }
+      suv = abs(suv);
+      suv = mix(suv, 2.0 - suv, step(vec2(1.0), suv));
+      suv = clamp(suv, vec2(0.0), vec2(1.0));
+    }
+  }
+  return vec2(src_offset) + suv * ext;
+}
 vec3 akFetch(ivec2 p, ivec2 maxP) {
   return texelFetch(s_image, clamp(p, ivec2(0), maxP), 0).rgb;
 }
@@ -391,23 +430,24 @@ vec3 akApplyRCAS(vec3 col, vec2 pos, ivec2 maxP, float sharp) {
         anchor + NL +
         "  {" + NL +
         "    ivec2 maxP = src_offset + src_extent - ivec2(1);" + NL +
-        "    vec3 col = akBilin(coord, maxP);" + NL +
+        "    vec2 wCoord = akReflex2Coord(coord, maxP);" + NL +
+        "    vec3 col = akBilin(wCoord, maxP);" + NL +
         "    if (ak_upscaler == 1u) {" + NL +
-        "      col = akSampleSGSR1(coord, maxP, 0.5 + ak_up_sharp * 2.5);" + NL +
+        "      col = akSampleSGSR1(wCoord, maxP, 0.5 + ak_up_sharp * 2.5);" + NL +
         "    } else if (ak_upscaler == 2u) {" + NL +
-        "      col = akSampleFSR1_EASU(coord, maxP);" + NL +
-        "      col = akApplyRCAS(col, coord, maxP, ak_up_sharp);" + NL +
+        "      col = akSampleFSR1_EASU(wCoord, maxP);" + NL +
+        "      col = akApplyRCAS(col, wCoord, maxP, ak_up_sharp);" + NL +
         "    } else if (ak_upscaler == 3u) {" + NL +
-        "      col = akSampleNIS(coord, maxP, ak_up_sharp);" + NL +
+        "      col = akSampleNIS(wCoord, maxP, ak_up_sharp);" + NL +
         "    } else if (ak_sharpness > 0.001) {" + NL +
-        "      col = akApplyRCAS(col, coord, maxP, ak_sharpness);" + NL +
+        "      col = akApplyRCAS(col, wCoord, maxP, ak_sharpness);" + NL +
         "    }" + NL +
         "    uint ak_aa = ak_flags & 3u;" + NL +
         "    if (ak_aa == 1u || ak_aa == 2u) {" + NL +
-        "      vec3 nw = akBilin(coord + vec2(-1.0, -1.0), maxP);" + NL +
-        "      vec3 ne = akBilin(coord + vec2( 1.0, -1.0), maxP);" + NL +
-        "      vec3 sw = akBilin(coord + vec2(-1.0,  1.0), maxP);" + NL +
-        "      vec3 se = akBilin(coord + vec2( 1.0,  1.0), maxP);" + NL +
+        "      vec3 nw = akBilin(wCoord + vec2(-1.0, -1.0), maxP);" + NL +
+        "      vec3 ne = akBilin(wCoord + vec2( 1.0, -1.0), maxP);" + NL +
+        "      vec3 sw = akBilin(wCoord + vec2(-1.0,  1.0), maxP);" + NL +
+        "      vec3 se = akBilin(wCoord + vec2( 1.0,  1.0), maxP);" + NL +
         "      vec3 lW = vec3(0.299, 0.587, 0.114);" + NL +
         "      float lM = dot(col, lW), lNW = dot(nw, lW), lNE = dot(ne, lW), lSW = dot(sw, lW), lSE = dot(se, lW);" + NL +
         "      float lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE)));" + NL +
@@ -419,8 +459,8 @@ vec3 akApplyRCAS(vec3 col, vec2 pos, ivec2 maxP, float sharp) {
         "        float rcpD = 1.0 / (min(abs(dir.x), abs(dir.y)) + dRed);" + NL +
         "        float span = (ak_aa == 2u) ? 3.5 : 2.0;" + NL +
         "        dir = clamp(dir * rcpD, vec2(-span), vec2(span));" + NL +
-        "        vec3 rA = 0.5 * (akBilin(coord + dir * -0.1667, maxP) + akBilin(coord + dir * 0.1667, maxP));" + NL +
-        "        vec3 rB = rA * 0.5 + 0.25 * (akBilin(coord + dir * -0.5, maxP) + akBilin(coord + dir * 0.5, maxP));" + NL +
+        "        vec3 rA = 0.5 * (akBilin(wCoord + dir * -0.1667, maxP) + akBilin(wCoord + dir * 0.1667, maxP));" + NL +
+        "        vec3 rB = rA * 0.5 + 0.25 * (akBilin(wCoord + dir * -0.5, maxP) + akBilin(wCoord + dir * 0.5, maxP));" + NL +
         "        float lB = dot(rB, lW);" + NL +
         "        vec3 aaCol = (lB < lMin || lB > lMax) ? rA : rB;" + NL +
         "        col = mix(col, aaCol, (ak_aa == 2u) ? 0.85 : 0.70);" + NL +
@@ -449,7 +489,7 @@ vec3 akApplyRCAS(vec3 col, vec2 pos, ivec2 maxP, float sharp) {
         "      vec3 bSum = vec3(0.0);" + NL +
         "      vec2 bo[8] = vec2[8](vec2(2.5,0.0),vec2(-2.5,0.0),vec2(0.0,2.5),vec2(0.0,-2.5),vec2(4.0,4.0),vec2(-4.0,4.0),vec2(4.0,-4.0),vec2(-4.0,-4.0));" + NL +
         "      for (int bi = 0; bi < 8; bi++) {" + NL +
-        "        vec3 bs = akBilin(coord + bo[bi], maxP);" + NL +
+        "        vec3 bs = akBilin(wCoord + bo[bi], maxP);" + NL +
         "        bSum += max(bs - vec3(0.60), vec3(0.0));" + NL +
         "      }" + NL +
         "      col += (bSum * 0.125) * 0.55;" + NL +
