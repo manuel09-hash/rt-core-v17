@@ -110,7 +110,7 @@ public class ArkhamActivity extends SDLActivity {
             String gameDir = it != null ? it.getStringExtra("game_dir") : null;
             if (gameDir != null && !gameDir.isEmpty()) Os.setenv("ARKHAM_GAME_DIR", gameDir, true);
             else Os.unsetenv("ARKHAM_GAME_DIR");
-            Os.setenv("DXVK_CONFIG", "dxvk.tilerMode=True;dxvk.enableGraphicsPipelineLibrary=True;dxvk.numCompilerThreads=3;dxvk.enableMemoryDefrag=True;dxvk.trackPipelineLifetime=True;d3d11.dcSingleUseMode=True;d3d11.relaxedGraphicsBarriers=True;d3d11.maxFrameLatency=3;d3d11.relaxedBarriers=True;d3d11.constantBufferRangeCheck=False;d3d11.invariantPosition=False", true);
+            Os.setenv("DXVK_CONFIG", "dxvk.tilerMode=True;dxvk.enableGraphicsPipelineLibrary=True;dxvk.numCompilerThreads=3;dxvk.enableMemoryDefrag=True;dxvk.trackPipelineLifetime=True;d3d11.dcSingleUseMode=True;d3d11.relaxedGraphicsBarriers=True;d3d11.maxFrameLatency=3;d3d11.relaxedBarriers=True;d3d11.constantBufferRangeCheck=False;d3d11.invariantPosition=False;dxgi.syncInterval=0;dxgi.tearFree=False", true);
             String customEnv = it != null ? it.getStringExtra("custom_env") : null;
             if (customEnv != null && !customEnv.trim().isEmpty()) {
                 for (String rawLine : customEnv.split("\n")) {

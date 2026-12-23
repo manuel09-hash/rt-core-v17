@@ -34,7 +34,7 @@ def strip_write_barriers_in_fn(txt, fn_name, add_release_fence=True):
         return txt[:i] + helpers + body + txt[e+2:]
     return txt[:i] + body + txt[e+2:]
 
-# 1. code_0000.c: F_140002eb0 (RefCount::Release LSE fast-path)
+# 1. code_0000.c: F_140002eb0 (Release LSE fast-path) + F_1400041a0 (Native UTF-16 FString constructor, 2,067x!)
 p000 = os.path.join(src_dir, "code_0000.c")
 if os.path.exists(p000):
     s = open(p000).read()
@@ -47,7 +47,7 @@ if os.path.exists(p000):
         old_atom = "if (!zf) goto L_140002f0d;"
         i_rbx = slow.find("R_rbx = (uint64_t)(R_rcx);")
         i_jmp = slow.find(old_atom, i_rbx)
-        assert i_rbx > 0 and i_jmp > i_rbx, "F_140002eb0 atomic block not found"
+        assert i_rbx > 0 and i_jmp > i_rbx
         slow = slow[:i_rbx] + "R_rbx = (uint64_t)(R_rcx); R_rdi = 0; zf = 1;" + slow[i_jmp + len(old_atom):]
         fast = (
             slow + chr(10) +
@@ -59,64 +59,159 @@ if os.path.exists(p000):
             "}"
         )
         s = s[:i] + fast + s[e+2:]
-        open(p000, "w").write(s)
-        patched.append("code_0000")
-        print("✅ Patched code_0000.c (F_140002eb0 Release LSE fast-path)")
+    if "void F_1400041a0(CPU *c) {" in s:
+        s = replace_fn(s, "F_1400041a0",
+            "extern void F_140fcd870(CPU *c);" + chr(10) +
+            "void F_1400041a0(CPU *c) {" + chr(10) +
+            "    uint64_t self = c->rcx, orig_rsp = c->rsp;" + chr(10) +
+            "    const uint16_t *src = (const uint16_t *)(uintptr_t)c->rdx;" + chr(10) +
+            "    uint32_t len = 0u;" + chr(10) +
+            "    if (src && *src) { const uint16_t *p = src; while (*p++) {} len = (uint32_t)(p - src); }" + chr(10) +
+            "    *(uint64_t *)(uintptr_t)self = 0ull;" + chr(10) +
+            "    *(uint32_t *)(uintptr_t)(self + 8ull) = len;" + chr(10) +
+            "    *(uint32_t *)(uintptr_t)(self + 12ull) = len;" + chr(10) +
+            "    if (len) {" + chr(10) +
+            "        uint64_t s_rbx = c->rbx, s_rsi = c->rsi, s_rdi = c->rdi;" + chr(10) +
+            "        c->rcx = 0ull; c->rdx = len * 2u; c->r8 = 8u;" + chr(10) +
+            "        c->rsp = orig_rsp - 0x40ull; *(uint64_t *)(uintptr_t)c->rsp = 0x140004202ull;" + chr(10) +
+            "        F_140fcd870(c);" + chr(10) +
+            "        uint64_t buf = c->rax;" + chr(10) +
+            "        *(uint64_t *)(uintptr_t)self = buf;" + chr(10) +
+            "        uint32_t cur = *(uint32_t *)(uintptr_t)(self + 8ull);" + chr(10) +
+            "        if (cur && buf) __builtin_memcpy((void *)(uintptr_t)buf, src, (size_t)cur * 2u);" + chr(10) +
+            "        c->rbx = s_rbx; c->rsi = s_rsi; c->rdi = s_rdi;" + chr(10) +
+            "    }" + chr(10) +
+            "    c->rax = self; c->rsp = orig_rsp + 8ull;" + chr(10) +
+            "}")
+    open(p000, "w").write(s)
+    patched.append("code_0000")
+    print("✅ Patched code_0000.c (Release LSE + FString UTF-16 constructor)")
 
-# 2. code_0006.c: Lock-free FEventWin::Trigger (F_14007c6e0), Wait (F_14007c700), & F_14007c840
+# 2. code_0006.c: Lock-free FEventWin::Trigger/Wait + F_14007c840
 p006 = os.path.join(src_dir, "code_0006.c")
 if os.path.exists(p006):
     s = open(p006).read()
-    if "void F_14007c6e0(CPU *c) {" in s:
-        s = replace_fn(s, "F_14007c6e0",
-            "void F_14007c6e0(CPU *c) {" + chr(10) +
-            "    c->rcx = rd64(c->rcx + 0x10ull);" + chr(10) +
-            "    c->rsp -= 0x20ull;" + chr(10) +
-            "    I_kernel32_dll_SetEvent(c);" + chr(10) +
-            "    c->rsp += 0x28ull;" + chr(10) +
-            "}")
-    if "void F_14007c700(CPU *c) {" in s:
-        s = replace_fn(s, "F_14007c700",
-            "void F_14007c700(CPU *c) {" + chr(10) +
-            "    c->rcx = rd64(c->rcx + 0x10ull);" + chr(10) +
-            "    c->rsp -= 0x30ull;" + chr(10) +
-            "    I_kernel32_dll_WaitForSingleObject(c);" + chr(10) +
-            "    c->rsp += 0x38ull;" + chr(10) +
-            "    c->rcx = ((uint32_t)c->rax == 0u) ? 1ull : 0ull;" + chr(10) +
-            "    c->rax = c->rcx;" + chr(10) +
-            "}")
-    if "void F_14007c840(CPU *c) {" in s:
-        s = replace_fn(s, "F_14007c840",
-            "void F_14007c840(CPU *c) {" + chr(10) +
-            "    uint32_t v = rd32(c->rcx + 0x18ull);" + chr(10) +
-            "    if (v == 0) wr32(c->rcx + 0x24ull, 1u);" + chr(10) +
-            "    c->rax = v; c->rsp += 8;" + chr(10) +
-            "}")
+    s = replace_fn(s, "F_14007c6e0", "void F_14007c6e0(CPU *c) { c->rcx = rd64(c->rcx + 0x10ull); c->rsp -= 0x20ull; I_kernel32_dll_SetEvent(c); c->rsp += 0x28ull; }")
+    s = replace_fn(s, "F_14007c700", "void F_14007c700(CPU *c) { c->rcx = rd64(c->rcx + 0x10ull); c->rsp -= 0x30ull; I_kernel32_dll_WaitForSingleObject(c); c->rsp += 0x38ull; c->rcx = ((uint32_t)c->rax == 0u) ? 1ull : 0ull; c->rax = c->rcx; }")
+    s = replace_fn(s, "F_14007c840", "void F_14007c840(CPU *c) { uint32_t v = rd32(c->rcx + 0x18ull); if (v == 0) wr32(c->rcx + 0x24ull, 1u); c->rax = v; c->rsp += 8; }")
     open(p006, "w").write(s)
     patched.append("code_0006")
-    print("✅ Patched code_0006.c (FEventWin Trigger/Wait + F_14007c840)")
 
-# 3. code_0066.c: F_1405d7300 (#01 X-Ray worker dispatch)
+# 3. code_0066.c: F_1405d7300
 p066 = os.path.join(src_dir, "code_0066.c")
 if os.path.exists(p066):
     s = open(p066).read()
-    if "void F_1405d7300(CPU *c) {" in s:
-        s = replace_fn(s, "F_1405d7300",
-            "void F_1405d7300(CPU *c) {" + chr(10) +
-            "    uint64_t self = c->rcx, saved_rbx = c->rbx, orig_rsp = c->rsp;" + chr(10) +
-            "    uint64_t sub = rd64(self + 0x24ull);" + chr(10) +
-            "    c->rcx = sub; c->rdx = 0xffffffffu;" + chr(10) +
-            "    c->rsp = orig_rsp - 0x30ull;" + chr(10) +
-            "    *(uint64_t *)(uintptr_t)c->rsp = 0x1405d7316ull;" + chr(10) +
-            "    call_ind(c, rd64(rd64(sub) + 0x18ull));" + chr(10) +
-            "    c->rcx = self; c->rbx = saved_rbx; c->rsp = orig_rsp;" + chr(10) +
-            "    F_140fd2b50(c);" + chr(10) +
-            "}")
+    s = replace_fn(s, "F_1405d7300",
+        "void F_1405d7300(CPU *c) {" + chr(10) +
+        "    uint64_t self = c->rcx, saved_rbx = c->rbx, orig_rsp = c->rsp;" + chr(10) +
+        "    uint64_t sub = rd64(self + 0x24ull);" + chr(10) +
+        "    c->rcx = sub; c->rdx = 0xffffffffu;" + chr(10) +
+        "    c->rsp = orig_rsp - 0x30ull; *(uint64_t *)(uintptr_t)c->rsp = 0x1405d7316ull;" + chr(10) +
+        "    call_ind(c, rd64(rd64(sub) + 0x18ull));" + chr(10) +
+        "    c->rcx = self; c->rbx = saved_rbx; c->rsp = orig_rsp;" + chr(10) +
+        "    F_140fd2b50(c);" + chr(10) +
+        "}")
     open(p066, "w").write(s)
     patched.append("code_0066")
-    print("✅ Patched code_0066.c (F_1405d7300 native ARM64)")
 
-# 4. code_0192.c: Native ARM64 128-bit Lock-Free SList Pop (F_141001ae0) & Push (F_141001a10)
+# 4. code_0185.c: 4 Hot UE3 Core Helpers (16,509 call-sites!)
+p185 = os.path.join(src_dir, "code_0185.c")
+if os.path.exists(p185):
+    s = open(p185).read()
+    s = replace_fn(s, "F_140f63630",
+        "extern void F_140f62750(CPU *c);" + chr(10) +
+        "void F_140f63630(CPU *c) {" + chr(10) +
+        "    uint64_t self = c->rcx, s_rbx = c->rbx, orig_rsp = c->rsp;" + chr(10) +
+        "    c->r9 = (uint32_t)c->r8; c->r8 = 0ull;" + chr(10) +
+        "    *(uint32_t *)(uintptr_t)(orig_rsp - 0x18ull) = 1u;" + chr(10) +
+        "    c->rsp = orig_rsp - 0x40ull; *(uint64_t *)(uintptr_t)c->rsp = 0x140f6364cull;" + chr(10) +
+        "    F_140f62750(c);" + chr(10) +
+        "    c->rax = self; c->rbx = s_rbx; c->rsp = orig_rsp + 8ull;" + chr(10) +
+        "}")
+    s = replace_fn(s, "F_140f63660",
+        "extern void F_140f62b30(CPU *c);" + chr(10) +
+        "void F_140f63660(CPU *c) {" + chr(10) +
+        "    uint64_t self = c->rcx, s_rbx = c->rbx, orig_rsp = c->rsp;" + chr(10) +
+        "    c->r9 = (uint32_t)c->r8; c->r8 = 0ull;" + chr(10) +
+        "    *(uint32_t *)(uintptr_t)(orig_rsp - 0x18ull) = 1u;" + chr(10) +
+        "    c->rsp = orig_rsp - 0x40ull; *(uint64_t *)(uintptr_t)c->rsp = 0x140f6367cull;" + chr(10) +
+        "    F_140f62b30(c);" + chr(10) +
+        "    c->rax = self; c->rbx = s_rbx; c->rsp = orig_rsp + 8ull;" + chr(10) +
+        "}")
+    s = replace_fn(s, "F_140f57ba0",
+        "extern void F_140fcd890(CPU *c);" + chr(10) +
+        "void F_140f57ba0(CPU *c) {" + chr(10) +
+        "    uint64_t p = c->rcx;" + chr(10) +
+        "    if (p && (p < rd64(0x14347ac68ull) || p >= rd64(0x14347ac70ull))) {" + chr(10) +
+        "        uint64_t orig_rsp = c->rsp;" + chr(10) +
+        "        c->rsp = orig_rsp - 0x30ull; *(uint64_t *)(uintptr_t)c->rsp = 0x140f57bc0ull;" + chr(10) +
+        "        F_140fcd890(c);" + chr(10) +
+        "        c->rsp = orig_rsp;" + chr(10) +
+        "    }" + chr(10) +
+        "    c->rsp += 8ull;" + chr(10) +
+        "}")
+    s = replace_fn(s, "F_140f57a60",
+        "void F_140f57a60(CPU *c) { wr64(c->rcx, 0x1429ac110ull); c->rax = c->rcx; c->rsp += 8ull; }")
+    open(p185, "w").write(s)
+    patched.append("code_0185")
+    print("✅ Patched code_0185.c (16,509 UE3 FName/Pool call-sites!)")
+
+# 5. code_0189.c: Top 3 Most-Called Functions in BatmanAK — GMalloc Free/Realloc/Malloc (53,231 call-sites!)
+p189 = os.path.join(src_dir, "code_0189.c")
+if os.path.exists(p189):
+    s = open(p189).read()
+    s = replace_fn(s, "F_140fcd890",
+        "void F_140fcd890(CPU *c) {" + chr(10) +
+        "    uint64_t gm = rd64(0x143a8eb90ull);" + chr(10) +
+        "    c->rdx = c->rcx; c->rcx = gm;" + chr(10) +
+        "    call_ind(c, rd64(rd64(gm) + 0x28ull));" + chr(10) +
+        "}")
+    s = replace_fn(s, "F_140fcd870",
+        "void F_140fcd870(CPU *c) {" + chr(10) +
+        "    uint64_t ptr = c->rcx, gm = rd64(0x143a8eb90ull);" + chr(10) +
+        "    c->r10 = ptr; c->r9 = (uint32_t)c->r8; c->r8 = (uint32_t)c->rdx; c->rdx = ptr; c->rcx = gm;" + chr(10) +
+        "    call_ind(c, rd64(rd64(gm) + 0x20ull));" + chr(10) +
+        "}")
+    s = replace_fn(s, "F_140fcd850",
+        "void F_140fcd850(CPU *c) {" + chr(10) +
+        "    uint32_t sz = (uint32_t)c->rcx; uint64_t gm = rd64(0x143a8eb90ull);" + chr(10) +
+        "    c->r9 = sz; c->r8 = (uint32_t)c->rdx; c->rdx = sz; c->rcx = gm;" + chr(10) +
+        "    call_ind(c, rd64(rd64(gm) + 0x18ull));" + chr(10) +
+        "}")
+    open(p189, "w").write(s)
+    patched.append("code_0189")
+    print("✅ Patched code_0189.c (53,231 GMalloc Free/Realloc/Malloc call-sites!)")
+
+# 6. code_0190.c: UE3 TArray Slack Calculator F_140fe03b0 (4,913 call-sites!)
+p190 = os.path.join(src_dir, "code_0190.c")
+if os.path.exists(p190):
+    s = open(p190).read()
+    s = replace_fn(s, "F_140fe03b0",
+        "void F_140fe03b0(CPU *c) {" + chr(10) +
+        "    uint32_t elem = (uint32_t)c->rcx, alloc = (uint32_t)c->rdx, bpe = (uint32_t)c->r8, res;" + chr(10) +
+        "    if ((int32_t)elem < (int32_t)alloc) {" + chr(10) +
+        "        uint32_t slack = alloc - elem;" + chr(10) +
+        "        uint32_t sb = (uint32_t)((int64_t)(int32_t)slack * (int64_t)(int32_t)bpe);" + chr(10) +
+        "        if (sb < 0x4000u && (int32_t)(elem * 3u) >= (int32_t)(alloc * 2u)) res = alloc;" + chr(10) +
+        "        else if (slack <= 0x40u && elem != 0u) res = alloc;" + chr(10) +
+        "        else res = elem;" + chr(10) +
+        "    } else if ((int32_t)elem <= 0) {" + chr(10) +
+        "        res = 0u;" + chr(10) +
+        "    } else if ((int32_t)elem <= 16) {" + chr(10) +
+        "        res = (elem + 3u) & 0xfffffffcu;" + chr(10) +
+        "    } else {" + chr(10) +
+        "        int32_t x3 = (int32_t)(elem * 3u);" + chr(10) +
+        "        uint32_t add = (uint32_t)((x3 + ((x3 >> 31) & 7)) >> 3);" + chr(10) +
+        "        res = add + elem + 16u;" + chr(10) +
+        "        if ((int32_t)elem > (int32_t)res) res = 0x7fffffffu;" + chr(10) +
+        "    }" + chr(10) +
+        "    c->rax = res; c->rsp += 8ull;" + chr(10) +
+        "}")
+    open(p190, "w").write(s)
+    patched.append("code_0190")
+    print("✅ Patched code_0190.c (F_140fe03b0 TArray Slack math, 4,913x!)")
+
+# 7. code_0192.c: Native ARM64 128-bit Lock-Free SList Pop & Push
 p192 = os.path.join(src_dir, "code_0192.c")
 if os.path.exists(p192):
     s = open(p192).read()
@@ -128,8 +223,7 @@ if os.path.exists(p192):
         "    uint64_t t0 = __atomic_load_n(p64 + 1, __ATOMIC_ACQUIRE);" + chr(10) +
         "    unsigned __int128 exp = ((unsigned __int128)t0 << 64) | h0;" + chr(10) +
         "    for (;;) {" + chr(10) +
-        "        uint64_t head = (uint64_t)exp;" + chr(10) +
-        "        uint64_t tag = (uint64_t)(exp >> 64);" + chr(10) +
+        "        uint64_t head = (uint64_t)exp, tag = (uint64_t)(exp >> 64);" + chr(10) +
         "        if (head == 0) { c->rax = 0; c->rsp += 8; return; }" + chr(10) +
         "        uint64_t next = *(const uint64_t *)(uintptr_t)head;" + chr(10) +
         "        unsigned __int128 des = ((unsigned __int128)(tag + 0xffffffffull) << 64) | next;" + chr(10) +
@@ -140,10 +234,8 @@ if os.path.exists(p192):
         "}")
     s = replace_fn(s, "F_141001a10",
         "void F_141001a10(CPU *c) {" + chr(10) +
-        "    uint64_t *p64 = (uint64_t *)(uintptr_t)c->rcx;" + chr(10) +
-        "    uint64_t new_head = c->rdx, delta = c->r8;" + chr(10) +
-        "    uint64_t h0 = __atomic_load_n(p64, __ATOMIC_RELAXED);" + chr(10) +
-        "    uint64_t t0 = __atomic_load_n(p64 + 1, __ATOMIC_RELAXED);" + chr(10) +
+        "    uint64_t *p64 = (uint64_t *)(uintptr_t)c->rcx, new_head = c->rdx, delta = c->r8;" + chr(10) +
+        "    uint64_t h0 = __atomic_load_n(p64, __ATOMIC_RELAXED), t0 = __atomic_load_n(p64 + 1, __ATOMIC_RELAXED);" + chr(10) +
         "    unsigned __int128 exp = ((unsigned __int128)t0 << 64) | h0;" + chr(10) +
         "    for (;;) {" + chr(10) +
         "        uint64_t new_hi = (((uint64_t)(exp >> 64)) & 0xffffffff00000000ull) + 0x100000000ull + delta;" + chr(10) +
@@ -155,50 +247,45 @@ if os.path.exists(p192):
         "}")
     open(p192, "w").write(s)
     patched.append("code_0192")
-    print("✅ Patched code_0192.c (Native ARM64 128-bit SList Pop & Push)")
 
-# 5. code_0200.c: Native ARM64 Constant-Buffer Fast-Commit (F_141092940, callee-saved regs preserved)
+# 8. code_0200.c: Native ARM64 Constant-Buffer Fast-Commit (F_141092940)
 p200 = os.path.join(src_dir, "code_0200.c")
 if os.path.exists(p200):
     s = open(p200).read()
-    if "void F_141092940(CPU *c) {" in s:
-        s = replace_fn(s, "F_141092940",
-            "void F_141092940(CPU *c) {" + chr(10) +
-            "    uint64_t self = c->rcx, rhi = c->rdx, orig_rsp = c->rsp;" + chr(10) +
-            "    if (rd32(self + 0x64ull) == 0u) { c->rax = 0; c->rsp = orig_rsp + 8ull; return; }" + chr(10) +
-            "    uint64_t s_rbx = c->rbx, s_rbp = c->rbp, s_rsi = c->rsi, s_rdi = c->rdi;" + chr(10) +
-            "    uint32_t total_sz = rd32(self + 0x70ull);" + chr(10) +
-            "    uint32_t stride   = rd32(self + 0x5cull);" + chr(10) +
-            "    uint32_t sub_idx  = (total_sz - 1u) / stride;" + chr(10) +
-            "    *(uint32_t *)(uintptr_t)(self + 0x58ull) = sub_idx;" + chr(10) +
-            "    uint64_t buf = rd64(rd64(self + 0x48ull) + (uint64_t)(int64_t)(int32_t)sub_idx * 8ull);" + chr(10) +
-            "    uint64_t ctx = rd64(rhi + 0x30ull);" + chr(10) +
-            "    uint64_t sp = orig_rsp - 0x58ull;" + chr(10) +
-            "    uint64_t mapped_ptr = sp + 0x38ull;" + chr(10) +
-            "    *(uint64_t *)(uintptr_t)mapped_ptr = 0ull;" + chr(10) +
-            "    *(uint64_t *)(uintptr_t)(sp + 0x28ull) = mapped_ptr;" + chr(10) +
-            "    *(uint32_t *)(uintptr_t)(sp + 0x20ull) = 0u;" + chr(10) +
-            "    c->rcx = ctx; c->rdx = buf; c->r8 = 0; c->r9 = 4;" + chr(10) +
-            "    c->rsp = sp - 8ull; *(uint64_t *)(uintptr_t)c->rsp = 0x1410929c3ull;" + chr(10) +
-            "    call_ind(c, rd64(rd64(ctx) + 0x70ull));" + chr(10) +
-            "    void *dst = *(void **)(uintptr_t)mapped_ptr;" + chr(10) +
-            "    const void *src = *(const void **)(uintptr_t)(self + 0x68ull);" + chr(10) +
-            "    if (dst && src && total_sz) __builtin_memcpy(dst, src, total_sz);" + chr(10) +
-            "    buf = rd64(rd64(self + 0x48ull) + (uint64_t)(int64_t)(int32_t)rd32(self + 0x58ull) * 8ull);" + chr(10) +
-            "    ctx = rd64(rhi + 0x30ull);" + chr(10) +
-            "    c->rcx = ctx; c->rdx = buf; c->r8 = 0;" + chr(10) +
-            "    c->rsp = sp - 8ull; *(uint64_t *)(uintptr_t)c->rsp = 0x141092a13ull;" + chr(10) +
-            "    call_ind(c, rd64(rd64(ctx) + 0x78ull));" + chr(10) +
-            "    *(uint32_t *)(uintptr_t)(self + 0x64ull) = 0u;" + chr(10) +
-            "    *(uint32_t *)(uintptr_t)(self + 0x70ull) = 0u;" + chr(10) +
-            "    c->rbx = s_rbx; c->rbp = s_rbp; c->rsi = s_rsi; c->rdi = s_rdi;" + chr(10) +
-            "    c->rax = 1; c->rsp = orig_rsp + 8ull;" + chr(10) +
-            "}")
+    s = replace_fn(s, "F_141092940",
+        "void F_141092940(CPU *c) {" + chr(10) +
+        "    uint64_t self = c->rcx, rhi = c->rdx, orig_rsp = c->rsp;" + chr(10) +
+        "    if (rd32(self + 0x64ull) == 0u) { c->rax = 0; c->rsp = orig_rsp + 8ull; return; }" + chr(10) +
+        "    uint64_t s_rbx = c->rbx, s_rbp = c->rbp, s_rsi = c->rsi, s_rdi = c->rdi;" + chr(10) +
+        "    uint32_t total_sz = rd32(self + 0x70ull), stride = rd32(self + 0x5cull);" + chr(10) +
+        "    uint32_t sub_idx  = (total_sz - 1u) / stride;" + chr(10) +
+        "    *(uint32_t *)(uintptr_t)(self + 0x58ull) = sub_idx;" + chr(10) +
+        "    uint64_t buf = rd64(rd64(self + 0x48ull) + (uint64_t)(int64_t)(int32_t)sub_idx * 8ull);" + chr(10) +
+        "    uint64_t ctx = rd64(rhi + 0x30ull), sp = orig_rsp - 0x58ull;" + chr(10) +
+        "    uint64_t mapped_ptr = sp + 0x38ull;" + chr(10) +
+        "    *(uint64_t *)(uintptr_t)mapped_ptr = 0ull;" + chr(10) +
+        "    *(uint64_t *)(uintptr_t)(sp + 0x28ull) = mapped_ptr;" + chr(10) +
+        "    *(uint32_t *)(uintptr_t)(sp + 0x20ull) = 0u;" + chr(10) +
+        "    c->rcx = ctx; c->rdx = buf; c->r8 = 0; c->r9 = 4;" + chr(10) +
+        "    c->rsp = sp - 8ull; *(uint64_t *)(uintptr_t)c->rsp = 0x1410929c3ull;" + chr(10) +
+        "    call_ind(c, rd64(rd64(ctx) + 0x70ull));" + chr(10) +
+        "    void *dst = *(void **)(uintptr_t)mapped_ptr;" + chr(10) +
+        "    const void *src = *(const void **)(uintptr_t)(self + 0x68ull);" + chr(10) +
+        "    if (dst && src && total_sz) __builtin_memcpy(dst, src, total_sz);" + chr(10) +
+        "    buf = rd64(rd64(self + 0x48ull) + (uint64_t)(int64_t)(int32_t)rd32(self + 0x58ull) * 8ull);" + chr(10) +
+        "    ctx = rd64(rhi + 0x30ull);" + chr(10) +
+        "    c->rcx = ctx; c->rdx = buf; c->r8 = 0;" + chr(10) +
+        "    c->rsp = sp - 8ull; *(uint64_t *)(uintptr_t)c->rsp = 0x141092a13ull;" + chr(10) +
+        "    call_ind(c, rd64(rd64(ctx) + 0x78ull));" + chr(10) +
+        "    *(uint32_t *)(uintptr_t)(self + 0x64ull) = 0u;" + chr(10) +
+        "    *(uint32_t *)(uintptr_t)(self + 0x70ull) = 0u;" + chr(10) +
+        "    c->rbx = s_rbx; c->rbp = s_rbp; c->rsi = s_rsi; c->rdi = s_rdi;" + chr(10) +
+        "    c->rax = 1; c->rsp = orig_rsp + 8ull;" + chr(10) +
+        "}")
     open(p200, "w").write(s)
     patched.append("code_0200")
-    print("✅ Patched code_0200.c (F_141092940 Native ARM64 ConstantBuffer Fast-Commit)")
 
-# 6. code_0205.c: Proven 5-arg Native Zlib (F_141104480) + Real Adler32 (F_141108660) + Barrier-Free 7,982-line LZO1X (F_1410f64b0)!
+# 9. code_0205.c: Proven 5-arg Native Zlib + Adler32 (F_141108660) + Barrier-Free LZO1X (F_1410f64b0)
 p205 = os.path.join(src_dir, "code_0205.c")
 if os.path.exists(p205):
     t = open(p205).read()
@@ -220,16 +307,13 @@ if os.path.exists(p205):
         nx = t.find(chr(10) + "void F_", t.find("static void F_141104480_orig(CPU *c) {") + 20)
         assert nx > 0
         t = t[:nx] + chr(10) + WRAP_UNCOMP + chr(10) + t[nx:]
-    if "void F_141108660(CPU *c) {" in t:
-        t = replace_fn(t, "F_141108660",
-            "void F_141108660(CPU *c) { c->rax = (uint64_t)rt_zlib_adler32((uint32_t)c->rcx, c->rdx, (uint32_t)c->r8); c->rsp += 8ull; }")
-    if "void F_1410f64b0(CPU *c) {" in t and "ak_nt_wr8" not in t:
+    t = replace_fn(t, "F_141108660", "void F_141108660(CPU *c) { c->rax = (uint64_t)rt_zlib_adler32((uint32_t)c->rcx, c->rdx, (uint32_t)c->r8); c->rsp += 8ull; }")
+    if "ak_nt_wr8" not in t:
         t = strip_write_barriers_in_fn(t, "F_1410f64b0", True)
     open(p205, "w").write(t)
     patched.append("code_0205")
-    print("✅ Patched code_0205.c (Proven 5-arg Zlib + Real F_141108660 Adler32 + Barrier-Free 7,982-line LZO1X!)")
 
-# 7. code_0206.c: Native ARM64 64-bit LZ4_decompress_fast (F_14110c530)
+# 10. code_0206.c: Native ARM64 LZ4_decompress_fast
 p206 = os.path.join(src_dir, "code_0206.c")
 if os.path.exists(p206):
     s = open(p206).read()
@@ -239,23 +323,37 @@ if os.path.exists(p206):
         nl_pos = s.find(chr(10), inc_end)
         s = s[:nl_pos+1] + lz4_decl + s[nl_pos+1:]
         s = replace_fn(s, "F_14110c530",
-            "void F_14110c530(CPU *c) {" + chr(10) +
-            "    c->rax = (uint32_t)rt_lz4_decompress_fast((const uint8_t *)(uintptr_t)c->rcx, (uint8_t *)(uintptr_t)c->rdx, (int32_t)(uint32_t)c->r8);" + chr(10) +
-            "    c->rsp += 8;" + chr(10) +
-            "}")
+            "void F_14110c530(CPU *c) { c->rax = (uint32_t)rt_lz4_decompress_fast((const uint8_t *)(uintptr_t)c->rcx, (uint8_t *)(uintptr_t)c->rdx, (int32_t)(uint32_t)c->r8); c->rsp += 8; }")
     open(p206, "w").write(s)
     patched.append("code_0206")
-    print("✅ Patched code_0206.c (Native ARM64 LZ4_decompress_fast)")
 
-# 8. code_0267.c & code_0269.c: Wwise Audio getter + barrier-free Vorbis oggpack_read
+# 11. code_0216.c: Scaleform GRefCountBase::Release LSE Fast-Path (F_141220050, 2,449x!)
+p216 = os.path.join(src_dir, "code_0216.c")
+if os.path.exists(p216):
+    s = open(p216).read()
+    s = replace_fn(s, "F_141220050",
+        "void F_141220050(CPU *c) {" + chr(10) +
+        "    uint64_t self = c->rcx;" + chr(10) +
+        "    if (__builtin_expect(__atomic_fetch_sub((uint32_t *)(uintptr_t)(self + 8ull), 1u, __ATOMIC_ACQ_REL) != 1u, 1)) { c->rsp += 8ull; return; }" + chr(10) +
+        "    if (self) {" + chr(10) +
+        "        uint64_t orig_rsp = c->rsp;" + chr(10) +
+        "        c->rdx = 1ull; c->rsp = orig_rsp - 0x30ull; *(uint64_t *)(uintptr_t)c->rsp = 0x141220069ull;" + chr(10) +
+        "        call_ind(c, rd64(rd64(self)));" + chr(10) +
+        "        c->rsp = orig_rsp;" + chr(10) +
+        "    }" + chr(10) +
+        "    c->rsp += 8ull;" + chr(10) +
+        "}")
+    open(p216, "w").write(s)
+    patched.append("code_0216")
+    print("✅ Patched code_0216.c (Scaleform Release LSE fast-path, 2,449x!)")
+
+# 12. code_0267.c & code_0269.c: Wwise Audio + Vorbis oggpack_read
 p267 = os.path.join(src_dir, "code_0267.c")
 if os.path.exists(p267):
     s = open(p267).read()
-    s = replace_fn(s, "F_1415f2570",
-        "void F_1415f2570(CPU *c) { c->rax = (uint32_t)(rd32(0x143155e94ull) << 1); c->rsp += 8; }")
+    s = replace_fn(s, "F_1415f2570", "void F_1415f2570(CPU *c) { c->rax = (uint32_t)(rd32(0x143155e94ull) << 1); c->rsp += 8; }")
     open(p267, "w").write(s)
     patched.append("code_0267")
-    print("✅ Patched code_0267.c (F_1415f2570 native ARM64)")
 
 p269 = os.path.join(src_dir, "code_0269.c")
 if os.path.exists(p269):
@@ -264,9 +362,8 @@ if os.path.exists(p269):
         s = strip_write_barriers_in_fn(s, "F_14161b650", False)
     open(p269, "w").write(s)
     patched.append("code_0269")
-    print("✅ Patched code_0269.c (Wwise Vorbis oggpack_read barrier-free)")
 
-# 9. code_0276.c & code_0277.c: All 42 Static CRT Memory, String, __builtin_* Math & Stack Intrinsics
+# 13. code_0276.c & code_0277.c: All 43 Static CRT Memory, String, Math, Stack & F_1416c28a4 (3,161x) Intrinsics!
 p276 = os.path.join(src_dir, "code_0276.c")
 if os.path.exists(p276):
     s = open(p276).read()
@@ -281,6 +378,15 @@ if os.path.exists(p276):
     s = replace_fn(s, "F_1416c28e0", "void F_1416c28e0(CPU *c) { c->rax = (uint64_t)(uintptr_t)__builtin_strstr((const char *)(uintptr_t)c->rcx, (const char *)(uintptr_t)c->rdx); c->rsp += 8; }")
     s = replace_fn(s, "F_1416c2f20", "void F_1416c2f20(CPU *c) { c->rsp += 8; }")
     s = replace_fn(s, "F_1416c2900", "void F_1416c2900(CPU *c) { c->rsp += 8; }")
+    s = replace_fn(s, "F_1416c28a4",
+        "extern void F_1416c27f4(CPU *c);" + chr(10) +
+        "void F_1416c28a4(CPU *c) {" + chr(10) +
+        "    uint64_t orig_rsp = c->rsp;" + chr(10) +
+        "    c->rsp = orig_rsp - 0x30ull; *(uint64_t *)(uintptr_t)c->rsp = 0x1416c28adull;" + chr(10) +
+        "    F_1416c27f4(c);" + chr(10) +
+        "    c->rax = (c->rax != 0ull) ? 0ull : 0xffffffffull;" + chr(10) +
+        "    c->rsp = orig_rsp + 8ull;" + chr(10) +
+        "}")
     for fn, op in [
         ("F_1416c30bc", "__builtin_sqrtf"), ("F_1416c30b6", "__builtin_floorf"), ("F_1416c30b0", "__builtin_ceilf"),
         ("F_1416c28bc", "__builtin_sinf"),  ("F_1416c28c2", "__builtin_cosf"),   ("F_1416c28c8", "__builtin_tanf"),
@@ -296,7 +402,6 @@ if os.path.exists(p276):
         s = replace_fn(s, fn, f"void {fn}(CPU *c) {{ double a, b, r; __builtin_memcpy(&a, c->xmm, 8); __builtin_memcpy(&b, c->xmm + 1, 8); r = {op}(a, b); __builtin_memcpy(c->xmm, &r, 8); c->rsp += 8; }}")
     open(p276, "w").write(s)
     patched.append("code_0276")
-    print("✅ Patched code_0276.c (31 Native ARM64 Memory, String, Math & Stack Intrinsics!)")
 
 p277 = os.path.join(src_dir, "code_0277.c")
 if os.path.exists(p277):
@@ -312,8 +417,7 @@ if os.path.exists(p277):
     s = replace_fn(s, "F_1416c318e", "void F_1416c318e(CPU *c) { double a, b, r; __builtin_memcpy(&a, c->xmm, 8); __builtin_memcpy(&b, c->xmm + 1, 8); r = __builtin_pow(a, b); __builtin_memcpy(c->xmm, &r, 8); c->rsp += 8; }")
     open(p277, "w").write(s)
     patched.append("code_0277")
-    print("✅ Patched code_0277.c (11 Native ARM64 String & Double Math Intrinsics!)")
 
 manifest_p = os.path.join(src_dir, "patched_manifest.txt")
 open(manifest_p, "w").write(chr(10).join(patched) + chr(10))
-print("Wrote patched_manifest.txt:", patched)
+print("Wrote Wave 2 patched_manifest.txt:", patched)

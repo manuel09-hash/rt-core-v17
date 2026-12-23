@@ -93,7 +93,7 @@ jobs:
             rm -f "build_ak/${base}.o"
           done
           export CC
-          cat ak_src/patched_manifest.txt | xargs -P $(nproc) -I{} bash -c 'base="$1"; "$CC" -O3 -fvectorize -fslp-vectorize -flto=thin -march=armv8.4-a+lse+rcpc -mtune=cortex-a720 -fprofile-instr-use=/tmp/ak.profdata -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -fPIC -c -DHOST_SDL3 -D__ANDROID__ -DRT_RELAX_FP -DRT_WRITE_TSO -fno-trapping-math -fno-math-errno -ffp-contract=fast -fno-strict-aliasing -fwrapv -Wno-everything -Iwin64/runtime -I. -Iak_src "ak_src/${base}.c" -o "build_ak/${base}.o"' _ {}
+          cat ak_src/patched_manifest.txt | xargs -P $(nproc) -I{} bash -c 'base="$1"; f="ak_src/${base}.c"; if grep -qE "__atomic_|cmpxchg|xchg|mfence|sfence|lfence|_mm_pause|sched_yield|WaitForSingleObject|WaitForMultipleObjects|SetEvent|ResetEvent|ReleaseSemaphore|CriticalSection|SRWLock|ConditionVariable|Interlocked|CreateThread|_beginthreadex|SwitchToThread|Sleep[(]" "$f"; then tso="-DRT_WRITE_TSO"; else tso="-DRT_TSO=0"; fi; "$CC" -O3 -fvectorize -fslp-vectorize -flto=thin -march=armv8.4-a+lse+rcpc -mtune=cortex-a720 -fprofile-instr-use=/tmp/ak.profdata -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -fPIC -c -DHOST_SDL3 -D__ANDROID__ -DRT_RELAX_FP $tso -fno-trapping-math -fno-math-errno -ffp-contract=fast -fno-strict-aliasing -fwrapv -Wno-everything -Iwin64/runtime -I. -Iak_src "ak_src/${base}.c" -o "build_ak/${base}.o"' _ {}
           for base in $(cat ak_src/patched_manifest.txt); do
             if [ ! -s "build_ak/${base}.o" ] || [ "build_ak/${base}.o" -ot /tmp/ak_patch_gate_ts ]; then
               echo "❌ FATAL GATE: ${base}.o was NOT freshly compiled!"
