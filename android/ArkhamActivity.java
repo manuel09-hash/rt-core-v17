@@ -37,6 +37,15 @@ public class ArkhamActivity extends SDLActivity {
     public static native long nativeGetPresentFrames();
     public static native void nativeSetReflexParams(int mode, int extra, float strength, float drawAhead, float shield, int edgeFill, int invertY);
     static java.nio.MappedByteBuffer sWarpShm = null; static long lastGenFrames = 0L;
+    static int awFlags = 29, awGpuTiming = 0;
+    void syncAsterwakeShm() {
+        if (sWarpShm != null) { sWarpShm.putInt(80, awFlags); sWarpShm.putInt(84, awGpuTiming); }
+        getSharedPreferences("arkham_prefs", MODE_PRIVATE).edit()
+            .putInt("aw_flags_v2", awFlags)
+            .putInt("aw_gpu_timing", awGpuTiming)
+            .putBoolean("aw_fp16", (awFlags & 16) != 0)
+            .apply();
+    }
     static int sBmSdkMask = 0;
     static String readActiveBmSdkCmds() {
         StringBuilder sb = new StringBuilder();
@@ -73,6 +82,9 @@ public class ArkhamActivity extends SDLActivity {
             Os.setenv("ARKHAM_VK_HOOK_DIR", hookDir, true);
             Os.setenv("FD_DEV_FEATURES", "enable_tp_ubwc_flag_hint=1", true);
             Os.unsetenv("DXVK_HUD"); // Replaced by our native Perf HUD
+            boolean awFp16Boot = getSharedPreferences("arkham_prefs", MODE_PRIVATE).getBoolean("aw_fp16", true);
+            Os.setenv("TU_DEBUG", awFp16Boot ? "noconform,fp16" : "noconform", true);
+            if (awFp16Boot) Os.setenv("FD_MESA_DEBUG", "fp16", true);
             Os.setenv("ARKHAM_POSTFX_CFG", new java.io.File(getFilesDir(), "arkham_postfx.cfg").getAbsolutePath(), true);
             int pwMode = getIntent().getIntExtra("prewarm_mode", 0);
             if (pwMode > 0) {
@@ -86,6 +98,42 @@ public class ArkhamActivity extends SDLActivity {
                 sWarpShm.order(java.nio.ByteOrder.LITTLE_ENDIAN);
                 sWarpShm.putLong(8, 0L);
                 sWarpShm.putLong(16, 0x5741594E45523230L);
+            Os.setenv("ARKHAM_WARP_SHM", shmF.getAbsolutePath(), true);
+            android.content.SharedPreferences awSp = getSharedPreferences("arkham_prefs", MODE_PRIVATE);
+            awFlags = awSp.getInt("aw_flags_v2", 29);
+            awGpuTiming = awSp.getInt("aw_gpu_timing", 0);
+            sWarpShm.putInt(80, awFlags);
+            sWarpShm.putInt(84, awGpuTiming);
+            try {
+                java.io.File rtDir = new java.io.File(getFilesDir(), "bmsdk_rt");
+                java.io.File stamp = new java.io.File(rtDir, ".v10_1");
+                if (!stamp.exists()) {
+                    rtDir.mkdirs();
+                    try (java.util.zip.ZipInputStream zin = new java.util.zip.ZipInputStream(getAssets().open("bmsdk_managed.zip"))) {
+                        java.util.zip.ZipEntry ze; byte[] zb = new byte[32768];
+                        while ((ze = zin.getNextEntry()) != null) {
+                            if (ze.isDirectory()) continue;
+                            java.io.File outF = new java.io.File(rtDir, ze.getName());
+                            outF.getParentFile().mkdirs();
+                            try (java.io.FileOutputStream fos = new java.io.FileOutputStream(outF)) {
+                                int n; while ((n = zin.read(zb)) > 0) fos.write(zb, 0, n);
+                            }
+                        }
+                    }
+                    stamp.createNewFile();
+                }
+                String nlib = getApplicationInfo().nativeLibraryDir;
+                java.io.File[] sos = new java.io.File(nlib).listFiles();
+                if (sos != null) {
+                    for (java.io.File so : sos) {
+                        java.io.File link = new java.io.File(rtDir, so.getName());
+                        if (!link.exists()) { try { Os.symlink(so.getAbsolutePath(), link.getAbsolutePath()); } catch (Throwable ignored) {} }
+                    }
+                }
+                Os.setenv("ARKHAM_BMSDK_DIR", rtDir.getAbsolutePath(), true);
+                Os.setenv("ARKHAM_NATIVELIB_DIR", nlib, true);
+                Os.setenv("DOTNET_SYSTEM_GLOBALIZATION_INVARIANT", "1", true);
+            } catch (Throwable ignored) {}
                 raf.close();
                 Os.setenv("ARKHAM_WARP_SHM", shmF.getAbsolutePath(), true);
             } catch (Exception ignored) {}
@@ -536,10 +584,19 @@ public class ArkhamActivity extends SDLActivity {
             if (genFps < 0f || genFps > 500f) genFps = 0f;
             int rModeNow = (sWarpShm != null) ? sWarpShm.getInt(48) : 0;
             float r2Ms = (sWarpShm != null) ? sWarpShm.getFloat(76) : 0f;
+                    int awTsMode = (sWarpShm != null) ? sWarpShm.getInt(84) : 0;
+                    float gpuSubMs = (sWarpShm != null) ? sWarpShm.getFloat(88) : 0f;
+                    float gpuSegA  = (sWarpShm != null) ? sWarpShm.getFloat(92) : 0f;
+                    float gpuSegB  = (sWarpShm != null) ? sWarpShm.getFloat(96) : 0f;
             String fpsPart = (genFps >= 1.5f)
                 ? String.format(Locale.US, "FPS: %d > %d", Math.round(fps), Math.round(fps + genFps))
                 : String.format(Locale.US, "FPS: %.1f", fps);
             String r2Part = (rModeNow != 0 && r2Ms > 0.05f) ? String.format(Locale.US, " | R2: %.1fms", r2Ms) : "";
+                    if (awTsMode == 1 && gpuSubMs > 0.01f) {
+                        hudLine1 += String.format(Locale.US, " | GPU: %.1fms", gpuSubMs);
+                    } else if (awTsMode == 2 && gpuSubMs > 0.01f) {
+                        hudLine1 += String.format(Locale.US, " | GPU: %.1f+%.1fms", gpuSegA, gpuSegB + r2Ms);
+                    }
             String tmpPart = (tempC > 0f) ? String.format(Locale.US, " | %.1f°C", tempC) : "";
             hudLine1 = fpsPart + r2Part + tmpPart;
 
@@ -1369,6 +1426,25 @@ public class ArkhamActivity extends SDLActivity {
                 else runUe3Cmd("set Engine.PostProcessEffect bUseWorldSettings true | set Materialeffect bShowInGame true | set PostProcessVolume bEnabled true | set Engine.PostProcessEffect bShowInGame true | set Engine.PostProcessEffect bAffectsLightingOnly false", null);
             });
 
+            addSection("ASTERWAKE VULKAN & TURNIP SUITE");
+            addRow(new String[]{"Bg Pool Release: OFF", "🧹 Release Pools in Background [Turnip]"}, new int[]{0,1}, (awFlags & 1), v -> {
+                if (v != 0) awFlags |= 1; else awFlags &= ~1; syncAsterwakeShm();
+            });
+            addRow(new String[]{"Reuse Freed Tex: OFF", "♻️ Reuse Freed Textures (4-Frame Safe)"}, new int[]{0,1}, ((awFlags >> 1) & 1), v -> {
+                if (v != 0) awFlags |= 2; else awFlags &= ~2; syncAsterwakeShm();
+            });
+            addRow(new String[]{"GPU Occlusion: OFF", "👁️ GPU Occlusion Culling (Skip Waits)"}, new int[]{0,1}, ((awFlags >> 2) & 1), v -> {
+                if (v != 0) awFlags |= 4; else awFlags &= ~4; syncAsterwakeShm();
+            });
+            addRow(new String[]{"Instance Draw: OFF", "🧩 Instance Draw (Repeated Mesh)"}, new int[]{0,1}, ((awFlags >> 3) & 1), v -> {
+                if (v != 0) awFlags |= 8; else awFlags &= ~8; syncAsterwakeShm();
+            });
+            addRow(new String[]{"FP16 Math: OFF (FP32)", "⚡ Fast FP16 Shader Math [Turnip]"}, new int[]{0,1}, ((awFlags >> 4) & 1), v -> {
+                if (v != 0) awFlags |= 16; else awFlags &= ~16; syncAsterwakeShm();
+            });
+            addRow(new String[]{"GPU Timing: OFF", "⏱️ Per Submission", "⏱️ Per Segment"}, new int[]{0,1,2}, awGpuTiming, v -> {
+                awGpuTiming = v; syncAsterwakeShm();
+            });
             addSection("UPSCALER (NORMAL PHONES)");
             addRow(new String[]{"Off", "SGSR 1.0", "FSR 1.0", "NIS"}, new int[]{0,1,2,3}, upscaler, v -> upscaler = v);
 

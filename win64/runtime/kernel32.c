@@ -267,7 +267,7 @@ static void ak_csp3_init_masks(void) {
             } else {
                 m_game |= (1ull << i);
                 if (freqs[i] == max_f) prime_cpu = i;
-                else m_work |= (1ull << i);
+                m_work |= (1ull << i);
             }
         }
         if (!m_work) {
@@ -293,10 +293,10 @@ static void ak_pin_thread_by_name(const char *name) {
     if (!g_ak_csp3_inited) ak_csp3_init_masks();
     if (!g_ak_csp3_hetero) return;
     uint8_t tier = 2;
-    if (strstr(name, "RenderingThread") || strstr(name, "GameThread")) {
+    if (strstr(name, "RenderingThread") || strstr(name, "GameThread") || strstr(name, "SDLThread")) {
         tier = 1;
-    } else if (strstr(name, "Hydra") || strstr(name, "Audio") ||
-               strstr(name, "Wwise") || strstr(name, "Stat") || strstr(name, "Http") ||
+    } else if (strstr(name, "Hydra") || 
+                strstr(name, "Stat") || strstr(name, "Http") ||
                strstr(name, "Telemetry")) {
         tier = 3;
     }

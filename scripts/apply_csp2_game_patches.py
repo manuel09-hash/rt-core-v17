@@ -563,3 +563,33 @@ print(f"Wave 4 NEON + Leaf-Reg Pass modified {_neon_files} files! NEON stats={di
 manifest_p = os.path.join(src_dir, "patched_manifest.txt")
 open(manifest_p, "w").write(chr(10).join(patched) + chr(10))
 print("Wrote Wave 2 patched_manifest.txt:", patched)
+
+
+# --- Full Team-BmSDK 6 Epic Detour Wrappers ---
+_bmsdk_hooks = [
+    ("code_0066.c", "F_1405d9850", "ak_hook_EngineTick"),
+    ("code_0188.c", "F_140fbbb20", "ak_hook_ProcessInternal"),
+    ("code_0199.c", "F_141087f80", "ak_hook_ProcessDeferredMessage"),
+    ("code_0185.c", "F_140f63450", "ak_hook_AddObject"),
+    ("code_0185.c", "F_140f6dab0", "ak_hook_ConditionalPostLoad"),
+    ("code_0185.c", "F_140f638d0", "ak_hook_ConditionalDestroy"),
+]
+for _cf_name, _sym, _hook_fn in _bmsdk_hooks:
+    _cf_path = os.path.join(src_dir, _cf_name)
+    if os.path.exists(_cf_path):
+        _s = open(_cf_path).read()
+        _target_decl = "void " + _sym + "(CPU *c) {"
+        if _target_decl in _s and (_sym + "_orig") not in _s:
+            _wrap = (
+                "extern void " + _hook_fn + "(CPU *c);" + chr(10) +
+                "void " + _sym + "_orig(CPU *c);" + chr(10) +
+                "void " + _sym + "(CPU *c) { " + _hook_fn + "(c); }" + chr(10) +
+                "void " + _sym + "_orig(CPU *c) {"
+            )
+            _s = _s.replace(_target_decl, _wrap, 1)
+            open(_cf_path, "w").write(_s)
+            if "patched_files" in dir() and isinstance(patched_files, list) and _cf_name not in patched_files:
+                patched_files.append(_cf_name)
+            with open("patched_manifest.txt", "a") as _mf:
+                _mf.write(_cf_name + chr(10))
+            print("Patched BmSDK Epic detour:", _sym, "in", _cf_name)

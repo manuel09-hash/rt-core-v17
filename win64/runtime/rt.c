@@ -1105,3 +1105,5 @@ int rt_started_by_recomp_launcher(void) {
     const char *launcher = getenv("RECOMPLAUNCHER");
     return rt_game.recomp_launcher && launcher && strcmp(launcher, "1") == 0;
 }
+
+#include "bmsdk_bridge.inc"

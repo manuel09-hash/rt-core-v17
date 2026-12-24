@@ -441,7 +441,7 @@ public class LauncherActivity extends Activity {
         Button launchBtn = makeGlassButton("▶  LAUNCH ARKHAM KNIGHT", 0x660EA5E9, 0xFF38BDF8, Color.WHITE);
         launchBtn.setTextSize(15);
         launchBtn.setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD));
-        launchBtn.setOnClickListener(v -> showPrewarmDialog());
+        launchBtn.setOnClickListener(v -> launchGame());
         LinearLayout.LayoutParams lLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(52));
         lLp.topMargin = dp(6);

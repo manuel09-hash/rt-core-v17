@@ -55,6 +55,11 @@ jobs:
           chmod +x android_app/gradlew
 
           cp -v prebuilt/*.so android_app/app/src/main/jniLibs/arm64-v8a/
+          GH_TOKEN="${{ secrets.GITHUB_TOKEN }}" gh release download latest-build -R "${{ github.repository }}" -p "bmsdk-android-arm64.tar.gz" --clobber
+          mkdir -p bmsdk_extract app/src/main/assets
+          tar -xzf bmsdk-android-arm64.tar.gz -C bmsdk_extract
+          cp -v bmsdk_extract/jniLibs/*.so app/src/main/jniLibs/arm64-v8a/
+          cp -v bmsdk_extract/bmsdk_managed.zip app/src/main/assets/bmsdk_managed.zip
           cp android/LauncherActivity.java android/ArkhamActivity.java android_app/app/src/main/java/com/arkhamrecomp/android/
 
           cat << 'XML' > android_app/app/src/main/AndroidManifest.xml

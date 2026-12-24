@@ -1,0 +1,41 @@
+name: Build Team-BmSDK (.NET 10 Android ARM64)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-bmsdk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Download Patched BmSDK C# Source
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release download latest-build -R "${{ github.repository }}" -p "bmsdk-android-src.tar.gz" --clobber
+          tar -xzf bmsdk-android-src.tar.gz
+
+      - name: Publish Self-Contained Team-BmSDK + Roslyn for Android Bionic ARM64
+        run: |
+          dotnet publish BmSDK/BmSDK.csproj -c Release -r linux-bionic-arm64 --self-contained true -o bmsdk_pub
+          mkdir -p pkg/jniLibs
+          for so in bmsdk_pub/*.so; do
+            [ -f "$so" ] && cp -v "$so" pkg/jniLibs/
+          done
+          rm -f bmsdk_pub/*.so bmsdk_pub/*.dbg bmsdk_pub/*.pdb
+          (cd bmsdk_pub && zip -q -9 -r ../pkg/bmsdk_managed.zip .)
+          tar -czf bmsdk-android-arm64.tar.gz -C pkg jniLibs bmsdk_managed.zip
+          ls -lh bmsdk-android-arm64.tar.gz pkg/jniLibs/
+
+      - name: Upload bmsdk-android-arm64.tar.gz to latest-build Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload latest-build bmsdk-android-arm64.tar.gz -R "${{ github.repository }}" --clobber

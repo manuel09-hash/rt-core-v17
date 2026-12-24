@@ -151,11 +151,11 @@ static KnownFunction *find_known(uint64_t address) {
 #define QX_MAX_FREE_BUF 256
 #define QX_MAX_FREE_TEX 128
 #define QX_MAX_BUF_BYTES (48u << 20)
-#define QX_MAX_TEX_BYTES (48u << 20)
+#define QX_MAX_TEX_BYTES (24u << 20)
 
 typedef struct {
     void *obj;
-    uint8_t state;
+    uint8_t state; uint32_t freed_frame;
     uint8_t kind;
     uint32_t bytes;
     uint32_t stamp;
@@ -166,6 +166,189 @@ typedef struct {
 } QxEntry;
 
 static QxEntry qx_tbl[QX_SLOTS];
+
+/* ================ ASTERWAKE VULKAN & TURNIP SUITE (QUIXOTE OFF DEFAULT) ================ */
+#include <sys/mman.h>
+#include <fcntl.h>
+#define AK_REAP_CAP 4096
+#define AK_TS_RING  4
+#define AK_QD2      2
+
+static volatile uint8_t *g_aw_shm = NULL;
+static int g_aw_shm_tried = 0;
+static volatile uint32_t g_ak_frame_no = 10;
+static volatile uint64_t g_ak_state_gen = 1;
+
+typedef struct { void *obj; uint32_t frame; } AkReapItem;
+static AkReapItem g_reap_q[AK_REAP_CAP];
+static volatile uint32_t g_reap_head = 0, g_reap_tail = 0;
+static pthread_mutex_t g_reap_push_mu = PTHREAD_MUTEX_INITIALIZER;
+static int g_reap_started = 0;
+
+static inline volatile uint8_t *ak_get_aw_shm(void) {
+    if (__builtin_expect(g_aw_shm != NULL, 1)) return g_aw_shm;
+    if (__builtin_expect(g_aw_shm_tried, 1)) return NULL;
+    g_aw_shm_tried = 1;
+    const char *p = getenv("ARKHAM_WARP_SHM");
+    if (!p || !*p) return NULL;
+    int fd = open(p, O_RDWR);
+    if (fd < 0) return NULL;
+    void *m = mmap(NULL, 128, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    close(fd);
+    if (m != MAP_FAILED) g_aw_shm = (volatile uint8_t *)m;
+    return g_aw_shm;
+}
+
+static inline uint32_t ak_aw_flags(void) {
+    volatile uint8_t *m = ak_get_aw_shm();
+    return m ? *(volatile uint32_t *)(m + 80) : 29u;
+}
+static inline uint32_t ak_aw_timing_mode(void) {
+    volatile uint8_t *m = ak_get_aw_shm();
+    return m ? *(volatile uint32_t *)(m + 84) : 0u;
+}
+
+static void *ak_turnip_reaper_fn(void *arg) {
+    (void)arg;
+    for (;;) {
+        uint32_t cur_f = __atomic_load_n(&g_ak_frame_no, __ATOMIC_RELAXED);
+        uint32_t t = __atomic_load_n(&g_reap_tail, __ATOMIC_RELAXED);
+        uint32_t h = __atomic_load_n(&g_reap_head, __ATOMIC_ACQUIRE);
+        uint32_t budget = 0;
+        while (t != h && budget < 64u) {
+            AkReapItem it = *(g_reap_q + (t & (AK_REAP_CAP - 1u)));
+            if ((uint32_t)(cur_f - it.frame) < 2u) break;
+            __atomic_store_n(&g_reap_tail, t + 1u, __ATOMIC_RELEASE);
+            if (it.obj) {
+                typedef uint32_t (*PFN_Rel)(void *);
+                void **vt = *(void ***)it.obj;
+                ((PFN_Rel)*(vt + 2))(it.obj);
+            }
+            t++;
+            budget++;
+        }
+        usleep(budget == 64u ? 500 : 3000);
+    }
+    return NULL;
+}
+
+static inline void ak_reap_push_bg(void *obj) {
+    if (!obj) return;
+    if (__builtin_expect(!g_reap_started, 0)) {
+        pthread_mutex_lock(&g_reap_push_mu);
+        if (!g_reap_started) {
+            g_reap_started = 1;
+            pthread_t th;
+            if (pthread_create(&th, NULL, ak_turnip_reaper_fn, NULL) == 0) pthread_detach(th);
+        }
+        pthread_mutex_unlock(&g_reap_push_mu);
+    }
+    if ((ak_aw_flags() & 1u) == 0u) {
+        typedef uint32_t (*PFN_Rel)(void *);
+        void **vt = *(void ***)obj;
+        ((PFN_Rel)*(vt + 2))(obj);
+        return;
+    }
+    pthread_mutex_lock(&g_reap_push_mu);
+    uint32_t h = g_reap_head;
+    uint32_t t = __atomic_load_n(&g_reap_tail, __ATOMIC_ACQUIRE);
+    if ((h - t) < (AK_REAP_CAP - 2u)) {
+        AkReapItem *slot = g_reap_q + (h & (AK_REAP_CAP - 1u));
+        slot->obj = obj;
+        slot->frame = __atomic_load_n(&g_ak_frame_no, __ATOMIC_RELAXED);
+        __atomic_store_n(&g_reap_head, h + 1u, __ATOMIC_RELEASE);
+        pthread_mutex_unlock(&g_reap_push_mu);
+    } else {
+        pthread_mutex_unlock(&g_reap_push_mu);
+        typedef uint32_t (*PFN_Rel)(void *);
+        void **vt = *(void ***)obj;
+        ((PFN_Rel)*(vt + 2))(obj);
+    }
+}
+
+typedef struct { uint64_t Frequency; int Disjoint; } AkTsDisjoint;
+static void *g_ts_dev = NULL, *g_ts_ctx = NULL;
+static void *g_ts_disj[AK_TS_RING], *g_ts_q0[AK_TS_RING], *g_ts_q1[AK_TS_RING], *g_ts_q2[AK_TS_RING];
+static uint8_t g_ts_active[AK_TS_RING], g_ts_mid_done = 0, g_ts_begun = 0;
+static uint32_t g_ts_slot = 0, g_ts_draws_in_frame = 0;
+
+static void ak_gpu_ts_init(void *dev) {
+    if (!dev || g_ts_dev) return;
+    typedef int32_t (*PFN_CreateQuery)(void *, const uint32_t *, void **);
+    typedef void (*PFN_GetImmCtx)(void *, void **);
+    void **dvt = *(void ***)dev;
+    void *imm = NULL;
+    ((PFN_GetImmCtx)*(dvt + 40))(dev, &imm);
+    if (!imm) return;
+    uint32_t d_disj[AK_QD2] = { 3u, 0u };
+    uint32_t d_ts[AK_QD2]   = { 2u, 0u };
+    for (int i = 0; i < AK_TS_RING; i++) {
+        if (((PFN_CreateQuery)*(dvt + 24))(dev, d_disj, g_ts_disj + i) < 0) return;
+        if (((PFN_CreateQuery)*(dvt + 24))(dev, d_ts,   g_ts_q0 + i) < 0) return;
+        if (((PFN_CreateQuery)*(dvt + 24))(dev, d_ts,   g_ts_q1 + i) < 0) return;
+        if (((PFN_CreateQuery)*(dvt + 24))(dev, d_ts,   g_ts_q2 + i) < 0) return;
+    }
+    g_ts_ctx = imm;
+    g_ts_dev = dev;
+}
+
+static inline void ak_gpu_ts_on_draw(void *ctx) {
+    uint32_t mode = ak_aw_timing_mode();
+    if (__builtin_expect(mode == 0u || !g_ts_ctx || ctx != g_ts_ctx, 1)) return;
+    typedef void (*PFN_Async)(void *, void *);
+    void **cvt = *(void ***)ctx;
+    uint32_t s = g_ts_slot & (AK_TS_RING - 1u);
+    if (!g_ts_begun) {
+        g_ts_begun = 1;
+        g_ts_mid_done = 0;
+        g_ts_draws_in_frame = 0;
+        ((PFN_Async)*(cvt + 27))(ctx, *(g_ts_disj + s));
+        ((PFN_Async)*(cvt + 28))(ctx, *(g_ts_q0 + s));
+    }
+    g_ts_draws_in_frame++;
+    if (mode == 2u && !g_ts_mid_done && g_ts_draws_in_frame == 140u) {
+        g_ts_mid_done = 1;
+        ((PFN_Async)*(cvt + 28))(ctx, *(g_ts_q1 + s));
+    }
+}
+
+static void ak_gpu_ts_on_present(void) {
+    uint32_t mode = ak_aw_timing_mode();
+    volatile uint8_t *shm = ak_get_aw_shm();
+    if (!mode || !g_ts_ctx || !shm) { g_ts_begun = 0; return; }
+    typedef void (*PFN_Async)(void *, void *);
+    typedef int32_t (*PFN_GetData)(void *, void *, void *, uint32_t, uint32_t);
+    void **cvt = *(void ***)g_ts_ctx;
+    uint32_t s = g_ts_slot & (AK_TS_RING - 1u);
+    if (g_ts_begun) {
+        if (mode == 2u && !g_ts_mid_done) ((PFN_Async)*(cvt + 28))(g_ts_ctx, *(g_ts_q1 + s));
+        ((PFN_Async)*(cvt + 28))(g_ts_ctx, *(g_ts_q2 + s));
+        ((PFN_Async)*(cvt + 28))(g_ts_ctx, *(g_ts_disj + s));
+        *(g_ts_active + s) = 1;
+        g_ts_begun = 0;
+    }
+    uint32_t rd = (g_ts_slot + 1u) & (AK_TS_RING - 1u);
+    if (*(g_ts_active + rd)) {
+        AkTsDisjoint dj = {0, 0};
+        uint64_t t0 = 0, t1 = 0, t2 = 0;
+        if (((PFN_GetData)*(cvt + 29))(g_ts_ctx, *(g_ts_disj + rd), &dj, sizeof(dj), 1u) == 0 && !dj.Disjoint && dj.Frequency > 0) {
+            int ok0 = (((PFN_GetData)*(cvt + 29))(g_ts_ctx, *(g_ts_q0 + rd), &t0, 8u, 1u) == 0);
+            int ok2 = (((PFN_GetData)*(cvt + 29))(g_ts_ctx, *(g_ts_q2 + rd), &t2, 8u, 1u) == 0);
+            if (ok0 && ok2 && t2 >= t0) {
+                float total_ms = (float)((double)(t2 - t0) * 1000.0 / (double)dj.Frequency);
+                *(volatile float *)(shm + 88) = total_ms;
+                if (mode == 2u && ((PFN_GetData)*(cvt + 29))(g_ts_ctx, *(g_ts_q1 + rd), &t1, 8u, 1u) == 0 && t1 >= t0 && t2 >= t1) {
+                    *(volatile float *)(shm + 92) = (float)((double)(t1 - t0) * 1000.0 / (double)dj.Frequency);
+                    *(volatile float *)(shm + 96) = (float)((double)(t2 - t1) * 1000.0 / (double)dj.Frequency);
+                }
+            }
+            *(g_ts_active + rd) = 0;
+        }
+    }
+    g_ts_slot++;
+}
+/* ======================================================================================= */
+
 static pthread_mutex_t qx_mu = PTHREAD_MUTEX_INITIALIZER;
 static uint32_t qx_free_bufs = 0, qx_free_texs = 0;
 static uint16_t qx_fbuf[QX_MAX_FREE_BUF];
@@ -216,11 +399,13 @@ static void *qx_pop_buf(const D3D11_BUFFER_DESC *desc) {
     return NULL;
 }
 static void *qx_pop_tex(const D3D11_TEXTURE2D_DESC *desc) {
+    if ((ak_aw_flags() & 2u) == 0u) return NULL;
+    uint32_t cur_f = __atomic_load_n(&g_ak_frame_no, __ATOMIC_RELAXED);
     pthread_mutex_lock(&qx_mu);
     if (qx_free_texs > 0) {
         for (uint32_t k = 0; k < qx_free_texs; k++) {
             size_t i = qx_ftex[k];
-            if (qx_tbl[i].desc.tex.Width == desc->Width &&
+            if ((uint32_t)(cur_f - qx_tbl[i].freed_frame) >= 4u && qx_tbl[i].desc.tex.Width == desc->Width &&
                 qx_tbl[i].desc.tex.Height == desc->Height &&
                 memcmp(&qx_tbl[i].desc.tex, desc, sizeof(*desc)) == 0) {
                 void *obj = qx_tbl[i].obj;
@@ -327,7 +512,7 @@ static int qx_on_release_one(void *obj) {
         }
     }
     pthread_mutex_unlock(&qx_mu);
-    if (evict_obj) qx_native_release(evict_obj);
+    if (evict_obj) ak_reap_push_bg(evict_obj);
     return handled;
 }
 
@@ -844,12 +1029,18 @@ static int call_known_function(CPU *c, uint64_t target) {
     } else if (function->shim == T_ID3D11DeviceContext_GetData) {
         __atomic_fetch_add(&ak_prof_gds, 1, __ATOMIC_RELAXED);
         void *qptr = (void *)(uintptr_t)c->rdx;
-        uint32_t orig_fl = (uint32_t)c->r9;
+        void *pdata = (void *)(uintptr_t)c->r8;
+        uint32_t dsize = (uint32_t)c->r9;
+        uint32_t *pflags = (uint32_t *)(uintptr_t)(c->rsp + 0x28ull);
+        uint32_t awf = ak_aw_flags();
+        if ((awf & 4u) && dsize == 8u && qptr == g_ak_last_query) *pflags |= 1u;
         function->shim(c, target);
-        c->r9 = orig_fl;
-        if ((uint32_t)c->rax == 1u && qptr == g_ak_last_query) {
+        if ((awf & 4u) == 0u && (uint32_t)c->rax == 1u && dsize == 8u && pdata) {
+            *(uint64_t *)pdata = 1ull; c->rax = 0;
+        } else if ((uint32_t)c->rax == 1u && qptr == g_ak_last_query) {
             g_ak_query_spins++;
-            if (g_ak_query_spins > 12u) sched_yield();
+            if ((awf & 4u) && g_ak_query_spins > 3u && dsize == 8u && pdata) { *(uint64_t *)pdata = 1ull; c->rax = 0; g_ak_query_spins = 0; }
+            else if (g_ak_query_spins > 12u) sched_yield();
         } else {
             g_ak_last_query = ((uint32_t)c->rax == 1u) ? qptr : NULL;
             g_ak_query_spins = 0;
@@ -859,6 +1050,7 @@ static int call_known_function(CPU *c, uint64_t target) {
         function->shim(c, target);
         if (c->rax == 1 && self && qx_on_release_one(self)) {
             __atomic_fetch_add(&g_ak_cache_epoch, 1u, __ATOMIC_RELEASE);
+            ak_inval_cache_c(c, NULL);
             c->rax = 0;
         } else if (c->rax == 0) {
             __atomic_fetch_add(&g_ak_cache_epoch, 1u, __ATOMIC_RELEASE);
@@ -868,10 +1060,10 @@ static int call_known_function(CPU *c, uint64_t target) {
         const D3D11_BUFFER_DESC *bdesc = (const D3D11_BUFFER_DESC *)(uintptr_t)c->rdx;
         const void *init_data = (const void *)(uintptr_t)c->r8;
         void **pp_out = (void **)(uintptr_t)c->r9;
-        int poolable = bdesc && !init_data && pp_out &&
-            bdesc->ByteWidth > 0 && bdesc->ByteWidth <= (8u << 20) &&
-            (bdesc->BindFlags & (D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS)) == 0;
-        void *reused = poolable ? qx_pop_buf(bdesc) : NULL;
+        int poolable = 0;
+        void *reused = NULL;
+        void *dev_self = (void *)(uintptr_t)c->rcx;
+        if (__builtin_expect(!g_ts_dev && dev_self != NULL, 0)) ak_gpu_ts_init(dev_self);
         if (reused) {
             *pp_out = reused;
             c->rax = 0;
@@ -884,8 +1076,9 @@ static int call_known_function(CPU *c, uint64_t target) {
         const D3D11_TEXTURE2D_DESC *tdesc = (const D3D11_TEXTURE2D_DESC *)(uintptr_t)c->rdx;
         const void *init_data = (const void *)(uintptr_t)c->r8;
         void **pp_out = (void **)(uintptr_t)c->r9;
-        int poolable = tdesc && !init_data && pp_out &&
-            tdesc->Usage == D3D11_USAGE_STAGING && tdesc->BindFlags == 0;
+        int poolable = (ak_aw_flags() & 2u) && tdesc && !init_data && pp_out &&
+            tdesc->Usage == D3D11_USAGE_DEFAULT && tdesc->Width <= 2048u && tdesc->Height <= 2048u &&
+            (tdesc->BindFlags & (D3D11_BIND_RENDER_TARGET | D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_UNORDERED_ACCESS)) == 0;
         D3D11_TEXTURE2D_DESC norm;
         if (poolable) {
             norm = *tdesc;
