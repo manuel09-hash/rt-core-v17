@@ -1,3 +1,5 @@
+extern void I_xinput1_3_dll_XInputGetState(CPU *c);
+extern void ak_bmsdk_on_tick(CPU *c) __attribute__((weak));
 
 /* ================ TEAM-BMSDK (.NET 10 CORECLR) NATIVE ARM64 BRIDGE ================ */
 #include <dlfcn.h>
@@ -83,8 +85,8 @@ static uintptr_t ak_bmsdk_register_detour(uintptr_t off, uintptr_t det) {
 
 static uint32_t ak_bmsdk_XInputGetState(uint32_t idx, void *pState) {
     CPU *c = t_bmsdk_cpu;
-    typedef void (*AkGuestFn)(CPU *); AkGuestFn xfn = (AkGuestFn)(uintptr_t)rt_resolve_import("xinput1_3.dll", "XInputGetState", 0);
-    if (!xfn) xfn = (AkGuestFn)(uintptr_t)rt_resolve_import("XINPUT1_3.dll", "XInputGetState", 0);
+    typedef void (*AkGuestFn)(CPU *); AkGuestFn xfn = I_xinput1_3_dll_XInputGetState;
+    if (!xfn) xfn = I_xinput1_3_dll_XInputGetState;
     if (xfn && c && pState) {
         CPU sv = *c; c->rsp = ak_bmsdk_alloc_frame(c); c->rcx = idx; c->rdx = (uintptr_t)pState;
         xfn(c); uint32_t r = (uint32_t)c->rax; *c = sv; return r;
@@ -96,7 +98,7 @@ static inline uint64_t ak_call_epic(uint64_t rva, uint64_t a1, uint64_t a2, uint
                                     int nstack, const uint64_t *stk) {
     CPU *c = t_bmsdk_cpu;
     if (!c) return 0;
-    typedef void (*AkGuestFn)(CPU *); AkGuestFn fn = (AkGuestFn)(uintptr_t)rt_lookup_fn(0x140000000ULL + rva);
+    typedef void (*AkGuestFn)(CPU *); AkGuestFn fn = (AkGuestFn)(uintptr_t)rt_find_func(0x140000000ULL + rva);
     if (!fn) return 0;
     CPU sv = *c;
     uint64_t sp = ak_bmsdk_alloc_frame(c);
@@ -238,7 +240,7 @@ static void ak_bmsdk_try_boot(void) {
 }
 
 void ak_hook_EngineTick(CPU *c) {
-    ak_bmsdk_on_tick(c);
+    if (ak_bmsdk_on_tick) ak_bmsdk_on_tick(c);
     CPU *prev = t_bmsdk_cpu; t_bmsdk_cpu = c;
     if (__builtin_expect(g_bmsdk_init_state == 0, 0)) ak_bmsdk_try_boot();
     PFN_Detour_EngineTick det = g_det_EngineTick;
