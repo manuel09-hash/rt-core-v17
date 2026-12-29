@@ -2,6 +2,9 @@ name: Build BatmanAK Android ARM64
 
 on:
   push:
+    paths-ignore:
+      - 'android/vk_layer/**'
+      - '.github/workflows/build-v17-modules.yml'
     branches: [ master ]
   workflow_dispatch:
 

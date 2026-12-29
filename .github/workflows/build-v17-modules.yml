@@ -1,0 +1,26 @@
+name: Build V17 Cloud Modules
+on:
+  push:
+    paths:
+      - 'android/vk_layer/**'
+      - '.github/workflows/build-v17-modules.yml'
+  workflow_dispatch:
+jobs:
+  build_modules:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile libarkham_vk.so & libak_memopt.so with Cloud Android NDK
+        run: |
+          CC=$(find /usr/local/lib/android/sdk/ndk -name 'aarch64-linux-android29-clang' | sort -V | tail -n 1)
+          echo Using Cloud NDK: $CC
+          $CC -shared -fPIC -O2 -Wl,-soname,libadrenotools.so android/vk_layer/_at_stub.c -o libadrenotools.so
+          $CC -std=c11 -shared -fPIC -O2 -Wl,-soname,libarkham_vk.so -iquote android/vk_layer android/vk_layer/arkham_vk_fast.c android/vk_layer/ak_sv_postfx.c -L. -ladrenotools -ldl -llog -pthread -o libarkham_vk.so
+          $CC -std=c11 -shared -fPIC -O2 -Wl,-soname,libak_memopt.so android/vk_layer/ak_mirage_memopt.c -ldl -llog -pthread -o libak_memopt.so
+          ls -lh libarkham_vk.so libak_memopt.so
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v17-mirage-modules-arm64
+          path: |
+            libarkham_vk.so
+            libak_memopt.so

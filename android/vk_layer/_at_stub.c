@@ -1,0 +1,1 @@
+extern void* dlopen(const char*, int); void* adrenotools_open_libvulkan(void){ return dlopen("libvulkan.so", 2); }
