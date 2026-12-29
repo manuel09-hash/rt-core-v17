@@ -838,7 +838,7 @@ static const volatile uint8_t *g_ak_v17_shm = NULL;
 static int g_ak_v17_shm_tried = 0;
 static inline const volatile uint8_t *ak_v17_get_shm(void) {
     if (__builtin_expect(!g_ak_v17_shm_tried, 0)) {
-        int fd = open("/sdcard/Download/ak_warp.shm", O_RDONLY);
+        int fd = open(getenv("ARKHAM_WARP_SHM") ? getenv("ARKHAM_WARP_SHM") : "/sdcard/Download/ak_warp.shm", O_RDONLY);
         if (fd >= 0) {
             void *m = mmap(NULL, 256, PROT_READ, MAP_SHARED, fd, 0);
             close(fd);
@@ -931,6 +931,7 @@ static int call_known_function(CPU *c, uint64_t target) {
         if (_nrt >= 2u && _rt0 != 0ull && _dsv != NULL) { g_ak_seen_color_pass = 1; g_ak_v17_main_dsv = _dsv; }
         g_ak_in_shadow_pass = (g_ak_seen_color_pass && _nrt == 0u && _dsv != NULL && _dsv != g_ak_v17_main_dsv) ? 1 : 0;
         function->shim(c, target);
+        AK_RET1();
     }
     if (function->shim == T_ID3D11DeviceContext_PSSetShader) {
         AkRainCtx *_rc = ak_get_rain_ctx(c->rcx);
@@ -944,8 +945,6 @@ static int call_known_function(CPU *c, uint64_t target) {
         if ((uint32_t)c->rax == 0u && _bc && _blen > 32u && _pp) {
             ak_register_shader_if_rain(rd64(_pp), (const uint8_t *)(uintptr_t)_bc, (size_t)_blen);
         }
-        c->rsp += 8;
-        /* timer barrier stripped for Wave 5 speed */
         { c->rsp += 8; return 1; }
     }
     if (function->shim == T_ID3D11DeviceContext_DrawIndexed || function->shim == T_ID3D11DeviceContext_Draw || function->shim == T_ID3D11DeviceContext_DrawIndexedInstanced) {
