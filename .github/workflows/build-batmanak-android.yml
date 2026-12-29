@@ -1,6 +1,8 @@
 name: Build BatmanAK Android ARM64
 
 on:
+  push:
+    branches: [ master ]
   workflow_dispatch:
 
 permissions:
@@ -205,13 +207,11 @@ jobs:
           done
           echo "Runtime compiled: $(ls build_rt/*.o | wc -l) objects"
 
-      - name: Setup 20GB Swapfile for ThinLTO Link
+      - name: Setup 20GB Swapfile for ThinLTO
         run: |
           SWP=/mnt/ak_swapfile
           sudo fallocate -l 20G $SWP || (SWP=/swapfile_ak && sudo fallocate -l 20G $SWP)
-          sudo chmod 600 $SWP
-          sudo mkswap $SWP
-          sudo swapon $SWP
+          sudo chmod 600 $SWP && sudo mkswap $SWP && sudo swapon $SWP
           free -h
 
       - name: Link libarkham_knight.so
@@ -230,7 +230,7 @@ jobs:
           gh release view latest-build -R manuel09-hash/ArkhamKnightRecompAndroid >/dev/null 2>&1 || gh release create latest-build -R manuel09-hash/ArkhamKnightRecompAndroid --title 'Latest Build' --notes 'Rolling automated build'
           gh release upload latest-build -R manuel09-hash/ArkhamKnightRecompAndroid libarkham_knight.so /tmp/SDL/build-android/libSDL3.so --clobber
 
-      - name: Upload libarkham_knight.so Build Artifact
+      - name: Upload libarkham_knight.so Artifact
         if: success()
         uses: actions/upload-artifact@v4
         with:
@@ -238,4 +238,3 @@ jobs:
           path: |
             libarkham_knight.so
             /tmp/SDL/build-android/libSDL3.so
-          if-no-files-found: error
