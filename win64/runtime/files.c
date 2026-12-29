@@ -1,3 +1,4 @@
+#include <sys/types.h>
 extern int posix_fadvise(int, off_t, off_t, int);
 #define _GNU_SOURCE
 #include <sys/uio.h>
