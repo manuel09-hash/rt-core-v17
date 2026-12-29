@@ -1,3 +1,4 @@
+#include <stdlib.h>
 #include <stdatomic.h>
 // kernel32: process/startup, memory, strings, time, synchronization basics.
 #include "rt.h"
@@ -2073,8 +2074,8 @@ void I_kernel32_dll_GlobalMemoryStatusEx(CPU *c) {
     uint64_t status = A0;
     const char *_et = getenv("AK_MEMOPT_TOTAL_MB");
     const char *_ea = getenv("AK_MEMOPT_AVAIL_MB");
-    uint64_t total = (_et && atoi(_et) >= 2048) ? ((uint64_t)atoi(_et) << 20) : (6144ull << 20);
-    uint64_t avail = (_ea && atoi(_ea) >= 256) ? ((uint64_t)atoi(_ea) << 20) : (768ull << 20);
+    uint64_t total = (_et && atoi(_et) >= 2048) ? ((uint64_t)atoi(_et) << 20) : (5120ull << 20);
+    uint64_t avail = (_ea && atoi(_ea) >= 256) ? ((uint64_t)atoi(_ea) << 20) : (640ull << 20);
     wr32(status + MEMSTATUS_LOAD, (uint32_t)(((total - avail) * 100ull) / total));   // percent
     wr64(status + MEMSTATUS_TOTAL_PHYS, total);
     wr64(status + MEMSTATUS_AVAIL_PHYS, avail);

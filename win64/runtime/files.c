@@ -1,5 +1,3 @@
-#include <sys/types.h>
-extern int posix_fadvise(int, off_t, off_t, int);
 #define _GNU_SOURCE
 #include <sys/uio.h>
 #include <sys/vfs.h>
@@ -34,6 +32,8 @@ extern int posix_fadvise(int, off_t, off_t, int);
 #endif
 #include <time.h>
 #include <unistd.h>
+#include <sys/types.h>
+extern int posix_fadvise(int, off_t, off_t, int);
 #ifndef __APPLE__
 #define COPYFILE_ALL 0
 #define COPYFILE_DATA 0
