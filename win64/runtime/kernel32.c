@@ -2071,9 +2071,11 @@ void I_kernel32_dll_GetFileType(CPU *c) {
 #define MEMORYSTATUS_SIZE 56
 void I_kernel32_dll_GlobalMemoryStatusEx(CPU *c) {
     uint64_t status = A0;
-    uint64_t total = 16ull << 30;
-    uint64_t avail = 12ull << 30;
-    wr32(status + MEMSTATUS_LOAD, 25);   // percent
+    const char *_et = getenv("AK_MEMOPT_TOTAL_MB");
+    const char *_ea = getenv("AK_MEMOPT_AVAIL_MB");
+    uint64_t total = (_et && atoi(_et) >= 2048) ? ((uint64_t)atoi(_et) << 20) : (6144ull << 20);
+    uint64_t avail = (_ea && atoi(_ea) >= 256) ? ((uint64_t)atoi(_ea) << 20) : (768ull << 20);
+    wr32(status + MEMSTATUS_LOAD, (uint32_t)(((total - avail) * 100ull) / total));   // percent
     wr64(status + MEMSTATUS_TOTAL_PHYS, total);
     wr64(status + MEMSTATUS_AVAIL_PHYS, avail);
     wr64(status + MEMSTATUS_TOTAL_PAGEFILE, total * 2);
