@@ -365,6 +365,20 @@ static void sleep_ms(uint32_t ms) {
     while (nanosleep(&remaining, &remaining) && errno == EINTR) {
     }
 }
+#include <unistd.h>
+#include <sys/syscall.h>
+#include <dlfcn.h>
+#include <dirent.h>
+#include <fcntl.h>
+#include <sys/resource.h>
+extern volatile int32_t g_ak_main_tid, g_ak_render_tid, g_ak_dxvk_cs_tid;
+static inline int ak_is_hot_game_tid(void) {
+    static __thread int32_t t_my = 0;
+    if (__builtin_expect(!t_my, 0)) t_my = (int32_t)syscall(__NR_gettid);
+    int32_t rt = __atomic_load_n(&g_ak_render_tid, __ATOMIC_RELAXED);
+    int32_t mt = __atomic_load_n(&g_ak_main_tid, __ATOMIC_RELAXED);
+    return (t_my == rt || t_my == mt);
+}
 void I_kernel32_dll_Sleep(CPU *c) {
     uint32_t *st = c->gsbase ? P32(c->gsbase + 0x1910) : NULL;
 #ifdef __ANDROID__
@@ -376,7 +390,7 @@ void I_kernel32_dll_Sleep(CPU *c) {
         if (st) *st &= 1u;
         sleep_ms(ms);
     } else {
-        __asm__ volatile("yield" ::: "memory");
+        __asm__ volatile("yield" ::: "memory"); if (ak_is_hot_game_tid()) return;
         if (st) {
             uint32_t streak = (*st >> 2) + 1u;
             if (streak >= 6u) { *st = (*st & 1u); usleep(35); return; }
@@ -408,6 +422,7 @@ void I_kernel32_dll_SwitchToThread(CPU *c) {
     calls_in_a_row =
         now - last_ns < 50000 ? calls_in_a_row + 1 : 0;   // consecutive calls less than 50 us apart: a wait loop
     last_ns = now;
+    if (ak_is_hot_game_tid() && calls_in_a_row < 128u) { __asm__ volatile("yield" ::: "memory"); RET(1); return; }
     static int log_stats = -1;
     // RT_YIELD_STATS=1: log how many yields there were, and how many slept as part of a wait loop
     if (log_stats < 0)
@@ -2466,6 +2481,13 @@ static uint32_t g_ak_ram_synced_once = 0;
 void ak_engine_apply_ue3_ram(void) {
     if (!g_ak_boot_presented) return;
     float cur_d = *(volatile float *)(uintptr_t)0x1431917fcull;
+    static float s_ak_base_dist = 0.0f;
+    if (cur_d >= 0.1f && cur_d <= 10.0f) {
+        if (s_ak_base_dist <= 0.05f) s_ak_base_dist = cur_d;
+        static const float k_dmul[5] = { 0.52f, 0.68f, 0.82f, 0.92f, 1.00f };
+        int _dl = g_ak_ecfg.lod; if (_dl < 0) _dl = 0; if (_dl > 4) _dl = 4;
+        *(volatile float *)(uintptr_t)0x1431917fcull = s_ak_base_dist * (*(k_dmul + _dl));
+    }
     if (cur_d <= 0.05f || cur_d > 100.0f) return;
     /* Only touch 100% verified per-frame PostProcess booleans — never touch CSM/lighting bias! */
 *(volatile uint32_t *)(uintptr_t)0x143191850ull = g_ak_ecfg.bloom ? 1u : 0u;
@@ -2526,40 +2548,73 @@ volatile int32_t g_ak_main_tid = 0, g_ak_render_tid = 0, g_ak_dxvk_cs_tid = 0;
 static pthread_once_t g_ak_gov_once = PTHREAD_ONCE_INIT;
 static void *ak_topology_governor(void *arg) {
     (void)arg;
-    pid_t pid = getpid(); g_ak_main_tid = (int32_t)pid;
-    for (uint32_t iter = 0; ; iter++) {
+    enum { AK_CBUF = 64, AK_SBUF = 512 };
+    prctl(PR_SET_NAME, "ak-topogov", 0, 0, 0);
+    typedef int (*pfn_mallopt_t)(int, int);
+    pfn_mallopt_t fn_mallopt = (pfn_mallopt_t)dlsym(RTLD_DEFAULT, "mallopt");
+    uint32_t tick = 0;
+    for (;;) {
+        usleep(1500000);
+        ++tick;
+        int32_t r_tid = __atomic_load_n(&g_ak_render_tid, __ATOMIC_RELAXED);
+        int32_t m_tid = __atomic_load_n(&g_ak_main_tid, __ATOMIC_RELAXED);
         DIR *d = opendir("/proc/self/task");
-        if (d) {
-            int tr = ak_engine_live_tier();
-            struct dirent *de;
+        if (!d) continue;
+        struct dirent *de;
+        if (!m_tid || m_tid == r_tid) {
+            int32_t best_gt = 0; unsigned long long best_tk = 0;
             while ((de = readdir(d)) != NULL) {
-                if (de->d_name[0] < '1' || de->d_name[0] > '9') continue;
-                int tid = atoi(de->d_name); if (tid <= 0) continue;
-                char pbuf[64], comm[32] = {0};
-                snprintf(pbuf, sizeof(pbuf), "/proc/self/task/%d/comm", tid);
-                int fd = open(pbuf, O_RDONLY);
-                if (fd >= 0) { ssize_t r = read(fd, comm, sizeof(comm) - 1); close(fd); if (r > 0 && comm[r-1] == 10) comm[r-1] = 0; }
-                unsigned long cmask = 0; int prio = 0;
-                if (strstr(comm, "SDLThread") || strstr(comm, "GameThread")) {
-                    cmask = (1ul << 7); prio = -10; /* GameThread EXCLUSIVE Prime X4 */
-                } else if (strstr(comm, "RenderingThread")) {
-                    cmask = (1ul << 6); prio = -10; g_ak_render_tid = tid;
-                } else if (strstr(comm, "dxvk-cs") || strstr(comm, "dxvk-submit") || strstr(comm, "dxvk-queue") || strstr(comm, "dxvk-present") || strstr(comm, "erofg") || strstr(comm, "ZeroFG")) {
-                    cmask = (1ul << 4) | (1ul << 5); prio = -8; /* GPU Feeder parallel on Big A720 #4-5 */
-                    if (strstr(comm, "dxvk-cs")) g_ak_dxvk_cs_tid = tid;
-                } else if (tid == (int)pid || strstr(comm, "dxvk-shader") || strstr(comm, "disk$") || strstr(comm, "tu_") || strstr(comm, "AK::") || strstr(comm, "AK ") || strstr(comm, "XAudio") || strstr(comm, "Hydra") || strstr(comm, "ak_ra_bg")) {
-                    cmask = (1ul << 0) | (1ul << 1) | (1ul << 2); prio = 5;
-                } else if (tr <= 1 && (strstr(comm, "Turbulence") || strstr(comm, "Apex") || strstr(comm, "APEX"))) {
-                    cmask = (1ul << 1) | (1ul << 2) | (1ul << 3); prio = 2; /* Mobile Physics budget on Low/Potato */
-                } else {
-                    cmask = (1ul << 3) | (1ul << 4) | (1ul << 5); prio = -2;
+                int32_t tid = atoi(de->d_name);
+                if (tid <= 0 || tid == r_tid) continue;
+                char cp[AK_CBUF], cm[AK_CBUF] = {0};
+                snprintf(cp, sizeof(cp), "/proc/self/task/%d/comm", tid);
+                int fd = open(cp, O_RDONLY);
+                if (fd >= 0) { ssize_t n = read(fd, cm, sizeof(cm) - 1); close(fd); if (n > 0) *(cm + n) = 0; }
+                if (!strstr(cm, "Game Thread")) continue;
+                char sp[AK_CBUF], sb[AK_SBUF] = {0};
+                snprintf(sp, sizeof(sp), "/proc/self/task/%d/stat", tid);
+                int sfd = open(sp, O_RDONLY);
+                if (sfd >= 0) {
+                    ssize_t sn = read(sfd, sb, sizeof(sb) - 1); close(sfd);
+                    char *rp = sn > 0 ? strrchr(sb, ')') : NULL;
+                    if (rp && *(rp + 1) == ' ') {
+                        unsigned long long ut = 0, st = 0;
+                        if (sscanf(rp + 2, "%*c %*d %*d %*d %*d %*d %*u %*u %*u %*u %*u %llu %llu", &ut, &st) == 2 && (ut + st) > best_tk) {
+                            best_tk = ut + st; best_gt = tid;
+                        }
+                    }
                 }
-                syscall(__NR_sched_setaffinity, tid, sizeof(cmask), &cmask);
-                setpriority(PRIO_PROCESS, tid, prio);
             }
-            closedir(d);
+            if (best_gt > 0) { m_tid = best_gt; __atomic_store_n(&g_ak_main_tid, m_tid, __ATOMIC_RELAXED); }
+            rewinddir(d);
         }
-        usleep(iter < 20 ? 1500000 : 3500000);
+        while ((de = readdir(d)) != NULL) {
+            int32_t tid = atoi(de->d_name);
+            if (tid <= 0) continue;
+            char cp[AK_CBUF], comm[AK_CBUF] = {0};
+            snprintf(cp, sizeof(cp), "/proc/self/task/%d/comm", tid);
+            int fd = open(cp, O_RDONLY);
+            if (fd >= 0) { ssize_t n = read(fd, comm, sizeof(comm) - 1); close(fd); if (n > 0) *(comm + n) = 0; }
+            unsigned long cmask = 0x0Ful; int prio = 4;
+            if (r_tid > 0 && tid == r_tid) { cmask = (1ul << 7); prio = -16; }
+            else if (m_tid > 0 && tid == m_tid) { cmask = (1ul << 6); prio = -14; }
+            else if (strstr(comm, "dxvk-cs")) { cmask = (1ul << 5); prio = -12; __atomic_store_n(&g_ak_dxvk_cs_tid, tid, __ATOMIC_RELAXED); }
+            else if (strstr(comm, "dxvk-submit") || strstr(comm, "dxvk-queue") || strstr(comm, "ZeroFG")) { cmask = (1ul << 4); prio = -10; }
+            else if (strstr(comm, "SDLThread")) { cmask = (1ul << 4); prio = -6; }
+            else if (strstr(comm, "RenderThread") && r_tid <= 0) { cmask = (1ul << 7); prio = -16; __atomic_store_n(&g_ak_render_tid, tid, __ATOMIC_RELAXED); }
+            syscall(__NR_sched_setaffinity, tid, sizeof(cmask), &cmask);
+            setpriority(PRIO_PROCESS, (id_t)tid, prio);
+        }
+        closedir(d);
+        if ((tick & 7u) == 0u && fn_mallopt) {
+            FILE *mi = fopen("/proc/meminfo", "r");
+            if (mi) {
+                char lb[AK_CBUF * 2]; unsigned long long avail_kb = 2000000ull;
+                while (fgets(lb, sizeof(lb), mi)) { if (strncmp(lb, "MemAvailable:", 13) == 0) { sscanf(lb + 13, "%llu", &avail_kb); break; } }
+                fclose(mi);
+                if ((avail_kb >> 10) < 1400ull) fn_mallopt(-101, 0);
+            }
+        }
     }
     return NULL;
 }

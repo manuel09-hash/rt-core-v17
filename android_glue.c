@@ -103,8 +103,8 @@ static inline AkWarpSharedState *ak_shm(void) {
     if (path && *path) {
         int fd = open(path, O_RDWR | O_CREAT, 0666);
         if (fd >= 0) {
-            (void)ftruncate(fd, 128);
-            void *m = mmap(NULL, 128, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+            (void)ftruncate(fd, 256);
+            void *m = mmap(NULL, 256, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
             close(fd);
             if (m != MAP_FAILED && m != NULL) {
                 p = (AkWarpSharedState *)m;

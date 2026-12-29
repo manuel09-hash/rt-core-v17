@@ -193,7 +193,7 @@ static inline volatile uint8_t *ak_get_aw_shm(void) {
     if (!p || !*p) return NULL;
     int fd = open(p, O_RDWR);
     if (fd < 0) return NULL;
-    void *m = mmap(NULL, 128, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    void *m = mmap(NULL, 256, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     close(fd);
     if (m != MAP_FAILED) g_aw_shm = (volatile uint8_t *)m;
     return g_aw_shm;
@@ -243,7 +243,7 @@ static inline void ak_reap_push_bg(void *obj) {
         }
         pthread_mutex_unlock(&g_reap_push_mu);
     }
-    if ((ak_aw_flags() & 1u) == 0u) {
+    if (0) {
         typedef uint32_t (*PFN_Rel)(void *);
         void **vt = *(void ***)obj;
         ((PFN_Rel)*(vt + 2))(obj);
@@ -680,6 +680,15 @@ typedef struct {
     void *vscb[14];
     void *pscb[14];
     void *vssmp[16];
+    enum { AK_SRV32 = 32, AK_SRV16 = 16, AK_VB8 = 8 };
+    uint32_t pssrv_mask;
+    uint16_t vssrv_mask;
+    uint8_t  vb_mask;
+    void *pssrv[AK_SRV32];
+    void *vssrv[AK_SRV16];
+    void *vb[AK_VB8];
+    uint32_t vb_str[AK_VB8];
+    uint32_t vb_off[AK_VB8];
     void *pssmp[16];
     float blend_f[4];
     float vp[6];
@@ -737,7 +746,7 @@ static inline AkRainCtx *ak_get_rain_ctx(uint64_t ctx) {
 static volatile uint32_t g_ak_cache_epoch = 1;
 static uint32_t g_ak_frame_draws = 0;
 static int g_ak_in_shadow_pass = 0, g_ak_seen_color_pass = 0;
-static void *g_ak_main_dsv = NULL;
+static void *g_ak_v17_main_dsv = NULL;
 static float g_ak_vp_w = 0.0f, g_ak_vp_h = 0.0f;
 
 static AkCtxCache g_ak_ctx_fallback[4];
@@ -811,6 +820,100 @@ static inline KnownFunction *ak_find_known_fast(CPU *c, uint64_t target) {
     }
     return find_known(target);
 }
+static void T_ID3D11Device_CreateQuery(CPU *c, uint64_t target);
+static void T_ID3D11DeviceContext_Begin(CPU *c, uint64_t target);
+static void T_ID3D11DeviceContext_End(CPU *c, uint64_t target);
+static void T_ID3D11DeviceContext_PSSetShaderResources(CPU *c, uint64_t target);
+static void T_ID3D11DeviceContext_VSSetShaderResources(CPU *c, uint64_t target);
+static void T_ID3D11DeviceContext_IASetVertexBuffers(CPU *c, uint64_t target);
+static void T_ID3D11DeviceContext_Draw(CPU *c, uint64_t target);
+static void T_ID3D11DeviceContext_DrawIndexed(CPU *c, uint64_t target);
+static void T_ID3D11DeviceContext_DrawIndexedInstanced(CPU *c, uint64_t target);
+extern volatile int32_t g_ak_main_tid, g_ak_render_tid, g_ak_dxvk_cs_tid;
+enum { AK_OCC_CAP = 2048, AK_ADPF_N = 3 };
+static void *g_ak_occ_qset[AK_OCC_CAP];
+static uint8_t g_ak_in_occ_bracket = 0;
+/* using earlier g_ak_v17_main_dsv */
+static const volatile uint8_t *g_ak_v17_shm = NULL;
+static int g_ak_v17_shm_tried = 0;
+static inline const volatile uint8_t *ak_v17_get_shm(void) {
+    if (__builtin_expect(!g_ak_v17_shm_tried, 0)) {
+        int fd = open("/sdcard/Download/ak_warp.shm", O_RDONLY);
+        if (fd >= 0) {
+            void *m = mmap(NULL, 256, PROT_READ, MAP_SHARED, fd, 0);
+            close(fd);
+            if (m != MAP_FAILED) g_ak_v17_shm = (const volatile uint8_t *)m;
+            g_ak_v17_shm_tried = 1;
+        }
+    }
+    return g_ak_v17_shm;
+}
+static inline int32_t ak_v17_shm_i32(uint32_t off, int32_t def_v) {
+    const volatile uint8_t *s = ak_v17_get_shm();
+    return s ? *(const volatile int32_t *)(s + off) : def_v;
+}
+static inline void ak_occ_set_update(void *q, int is_occ) {
+    if (!q) return;
+    uint32_t h = (uint32_t)(((uintptr_t)q >> 4) ^ ((uintptr_t)q >> 13)) & (AK_OCC_CAP - 1u);
+    for (uint32_t i = 0; i < 16u; ++i) {
+        uint32_t idx = (h + i) & (AK_OCC_CAP - 1u);
+        void *cur = *(g_ak_occ_qset + idx);
+        if (cur == q) { if (!is_occ) *(g_ak_occ_qset + idx) = (void *)(uintptr_t)1u; return; }
+        if (is_occ && (cur == NULL || cur == (void *)(uintptr_t)1u)) { *(g_ak_occ_qset + idx) = q; return; }
+        if (!is_occ && cur == NULL) return;
+    }
+    if (is_occ) *(g_ak_occ_qset + h) = q;
+}
+static inline int ak_occ_has(void *q) {
+    if (!q) return 0;
+    uint32_t h = (uint32_t)(((uintptr_t)q >> 4) ^ ((uintptr_t)q >> 13)) & (AK_OCC_CAP - 1u);
+    for (uint32_t i = 0; i < 16u; ++i) {
+        void *cur = *(g_ak_occ_qset + ((h + i) & (AK_OCC_CAP - 1u)));
+        if (cur == q) return 1;
+        if (cur == NULL) return 0;
+    }
+    return 0;
+}
+typedef void (*pfn_vk_fp16_hint_t)(int);
+static pfn_vk_fp16_hint_t g_fn_vk_fp16_hint = NULL;
+static int g_fn_vk_fp16_resolved = 0;
+static void ak_v17_classify_ps_fp16(const uint8_t *bc, size_t len) {
+    if (__builtin_expect(!g_fn_vk_fp16_resolved, 0)) {
+        g_fn_vk_fp16_resolved = 1;
+        g_fn_vk_fp16_hint = (pfn_vk_fp16_hint_t)dlsym(RTLD_DEFAULT, "ak_vk_set_fp16_hint");
+    }
+    if (!g_fn_vk_fp16_hint) return;
+    if ((ak_aw_flags() & 16u) == 0u || !bc || len < 64u || len > 32768u) { g_fn_vk_fp16_hint(0); return; }
+    if (ak_mem_has(bc, len, "Specular", 8) || ak_mem_has(bc, len, "Reflection", 10) ||
+        ak_mem_has(bc, len, "DeferredLight", 13) || ak_mem_has(bc, len, "Tonemap", 7) ||
+        ak_mem_has(bc, len, "Histogram", 9) || ak_mem_has(bc, len, "Shadow", 6) ||
+        ak_mem_has(bc, len, "Velocity", 8) || ak_mem_has(bc, len, "SSAO", 4)) {
+        g_fn_vk_fp16_hint(0);
+    } else { g_fn_vk_fp16_hint(1); }
+}
+static inline void ak_v17_clear_fp16_hint(void) { if (g_fn_vk_fp16_hint) g_fn_vk_fp16_hint(0); }
+static void ak_v17_adpf_tick(void) {
+    if ((ak_aw_flags() & 128u) == 0u) return;
+    ak_adpf_tick();
+    static uint32_t s_rebind = 0;
+    if (ak_adpf_sess && (++s_rebind & 255u) == 64u) {
+        typedef int (*pfn_set_threads_t)(void *, const int32_t *, size_t);
+        static pfn_set_threads_t s_set_thr = NULL; static int s_lk = 0;
+        if (!s_lk) { s_lk = 1; void *la = dlopen("libandroid.so", RTLD_NOW); if (la) s_set_thr = (pfn_set_threads_t)dlsym(la, "APerformanceHint_setThreads"); }
+        if (s_set_thr) {
+            int32_t tids[AK_ADPF_N]; size_t n = 0;
+            int32_t rt = __atomic_load_n(&g_ak_render_tid, __ATOMIC_RELAXED);
+            int32_t mt = __atomic_load_n(&g_ak_main_tid, __ATOMIC_RELAXED);
+            int32_t ct = __atomic_load_n(&g_ak_dxvk_cs_tid, __ATOMIC_RELAXED);
+            if (rt > 0) *(tids + n++) = rt;
+            if (mt > 0 && mt != rt) *(tids + n++) = mt;
+            if (ct > 0 && ct != rt && ct != mt) *(tids + n++) = ct;
+            if (n > 0) s_set_thr(ak_adpf_sess, tids, n);
+        }
+    }
+}
+#define AK_RET1() do { c->rsp += 8; return 1; } while (0)
+#define AK_CLR_EXT_CACHE(cc_ptr) do { if (cc_ptr) { (cc_ptr)->pssrv_mask = 0; (cc_ptr)->vssrv_mask = 0; (cc_ptr)->vb_mask = 0; } } while (0)
 static int call_known_function(CPU *c, uint64_t target) {
     KnownFunction *function = ak_find_known_fast(c, target);
     if (!function)
@@ -821,11 +924,13 @@ static int call_known_function(CPU *c, uint64_t target) {
         if (__builtin_expect((++(*lc) & 255u) == 0u, 0)) __atomic_fetch_add(&ak_prof_calls, 256, __ATOMIC_RELAXED);
     }
     if (function->shim == T_ID3D11DeviceContext_OMSetRenderTargets) {
+        AkCtxCache *_omc = ak_get_cache_c(c, (void *)(uintptr_t)c->rcx); AK_CLR_EXT_CACHE(_omc);
         uint32_t _nrt = (uint32_t)c->rdx;
         uint64_t _rt0 = (_nrt > 0u && c->r8) ? rd64(c->r8) : 0ull;
-        uint64_t _dsv = c->r9;
-        if (_nrt >= 2u && _rt0 != 0ull) g_ak_seen_color_pass = 1;
-        g_ak_in_shadow_pass = 0; /* handled cleanly via UE3 scale set DynamicShadows */
+        void *_dsv = (void *)(uintptr_t)c->r9;
+        if (_nrt >= 2u && _rt0 != 0ull && _dsv != NULL) { g_ak_seen_color_pass = 1; g_ak_v17_main_dsv = _dsv; }
+        g_ak_in_shadow_pass = (g_ak_seen_color_pass && _nrt == 0u && _dsv != NULL && _dsv != g_ak_v17_main_dsv) ? 1 : 0;
+        function->shim(c, target);
     }
     if (function->shim == T_ID3D11DeviceContext_PSSetShader) {
         AkRainCtx *_rc = ak_get_rain_ctx(c->rcx);
@@ -835,29 +940,18 @@ static int call_known_function(CPU *c, uint64_t target) {
         _rc->rain_vs = (uint8_t)ak_is_rain_sh(c->rdx);
     } else if (function->shim == T_ID3D11Device_CreatePixelShader || function->shim == T_ID3D11Device_CreateVertexShader) {
         uint64_t _bc = c->rdx, _blen = c->r8, _pp = rd64(c->rsp + 0x28ull);
-        function->shim(c, target);
+        ak_v17_classify_ps_fp16((const uint8_t *)(uintptr_t)c->rdx, (size_t)c->r8); function->shim(c, target); ak_v17_clear_fp16_hint();
         if ((uint32_t)c->rax == 0u && _bc && _blen > 32u && _pp) {
             ak_register_shader_if_rain(rd64(_pp), (const uint8_t *)(uintptr_t)_bc, (size_t)_blen);
         }
         c->rsp += 8;
         /* timer barrier stripped for Wave 5 speed */
-        return 1;
+        { c->rsp += 8; return 1; }
     }
     if (function->shim == T_ID3D11DeviceContext_DrawIndexed || function->shim == T_ID3D11DeviceContext_Draw || function->shim == T_ID3D11DeviceContext_DrawIndexedInstanced) {
-        if (__builtin_expect(c && c->gsbase != 0, 1)) { uint32_t *ld = (uint32_t *)(uintptr_t)(c->gsbase + 0x192Cull); if ((++(*ld) & 15u) == 0u) __atomic_fetch_add(&ak_prof_draws, 16, __ATOMIC_RELAXED); }
+        if (__builtin_expect(g_ak_in_occ_bracket, 0)) AK_RET1();
+        __atomic_fetch_add(&ak_prof_draws, 1, __ATOMIC_RELAXED);
         ++g_ak_frame_draws;
-        if (__builtin_expect(!ak_engine_rain_enabled(), 0)) {
-            AkRainCtx *_rc = ak_get_rain_ctx(c->rcx);
-            if (_rc->rain_ps || _rc->rain_vs) { c->rsp += 8; return 1; }
-        }
-        { int _st = ak_engine_shadows_tier();
-          if (_st < 4 && g_ak_in_shadow_pass) {
-              if (_st == 0) { c->rsp += 8; return 1; } uint32_t _ic0 = (uint32_t)c->rdx; if (_st == 1 && _ic0 < 600u) { c->rsp += 8; return 1; }
-              uint32_t _ic = (uint32_t)c->rdx;
-              if (_st == 2 && _ic < 240u) { c->rsp += 8; return 1; }
-              if (_st == 3 && _ic < 90u) { c->rsp += 8; return 1; }
-          }
-        }
         function->shim(c, target);
     } else if (function->shim == T_ID3D11DeviceContext_Map) {
         __atomic_fetch_add(&ak_prof_maps, 1, __ATOMIC_RELAXED);
@@ -867,9 +961,9 @@ static int call_known_function(CPU *c, uint64_t target) {
         ak_prof_si = (uint32_t)c->rdx;
         function->shim(c, target);
         uint64_t _now = ak_rd_cnt();
-        g_ak_frame_draws = 0; g_ak_in_shadow_pass = 0; g_ak_seen_color_pass = 0; ak_adpf_tick(); { static uint32_t _ep = 0; if ((++_ep & 15u) == 1u) ak_engine_poll_cfg(); }
+        g_ak_frame_draws = 0; g_ak_in_shadow_pass = 0; g_ak_seen_color_pass = 0; __atomic_store_n(&g_ak_render_tid, (int32_t)syscall(__NR_gettid), __ATOMIC_RELAXED); g_ak_in_occ_bracket = 0; ak_v17_adpf_tick(); { static uint32_t _ep = 0; if ((++_ep & 15u) == 1u) ak_engine_poll_cfg(); }
         __atomic_fetch_add(&ak_prof_present_t, _now - _t0_p, __ATOMIC_RELAXED);
-        ak_inval_cache_c(c, NULL);
+        { AkCtxCache *_icc = ak_get_cache_c(c, NULL); AK_CLR_EXT_CACHE(_icc); } ak_inval_cache_c(c, NULL);
         __atomic_fetch_add(&g_arkham_present_frames, 1, __ATOMIC_RELAXED);
         if (++ak_prof_frames >= 60) {
             if (ak_prof_last_t) {
@@ -902,14 +996,14 @@ static int call_known_function(CPU *c, uint64_t target) {
                 __atomic_exchange_n(&ak_prof_gds, 0, __ATOMIC_RELAXED);
             }
             ak_prof_last_t = _now;
-            ak_inval_cache_c(c, NULL); ak_prof_frames = 0;
+            { AkCtxCache *_icc = ak_get_cache_c(c, NULL); AK_CLR_EXT_CACHE(_icc); } ak_inval_cache_c(c, NULL); ak_prof_frames = 0;
         }
-        return 1;
+        { c->rsp += 8; return 1; }
     } else if (function->shim == T_ID3D11DeviceContext_VSSetShader) {
         void *ctx = (void *)(uintptr_t)c->rcx, *vs = (void *)(uintptr_t)c->rdx;
         if ((uint32_t)c->r9 == 0) {
             AkCtxCache *cc = ak_get_cache_c(c, ctx);
-            if (cc->vs_valid && cc->vs == vs) return 1;
+            if (cc->vs_valid && cc->vs == vs) { c->rsp += 8; return 1; }
             cc->vs = vs; cc->vs_valid = 1;
         }
         function->shim(c, target);
@@ -917,7 +1011,7 @@ static int call_known_function(CPU *c, uint64_t target) {
         void *ctx = (void *)(uintptr_t)c->rcx, *ps = (void *)(uintptr_t)c->rdx;
         if ((uint32_t)c->r9 == 0) {
             AkCtxCache *cc = ak_get_cache_c(c, ctx);
-            if (cc->ps_valid && cc->ps == ps) return 1;
+            if (cc->ps_valid && cc->ps == ps) { c->rsp += 8; return 1; }
             cc->ps = ps; cc->ps_valid = 1;
         }
         function->shim(c, target);
@@ -927,7 +1021,7 @@ static int call_known_function(CPU *c, uint64_t target) {
         const float *vp = (const float *)(uintptr_t)c->r8;
         AkCtxCache *cc = ak_get_cache_c(c, ctx);
         if (n == 1 && vp) {
-            if (cc->vp_valid && memcmp(cc->vp, vp, 24) == 0) return 1;
+            if (cc->vp_valid && memcmp(cc->vp, vp, 24) == 0) { c->rsp += 8; return 1; }
             memcpy(cc->vp, vp, 24); cc->vp_valid = 1;
         } else {
             cc->vp_valid = 0;
@@ -936,26 +1030,26 @@ static int call_known_function(CPU *c, uint64_t target) {
     } else if (function->shim == T_ID3D11DeviceContext_IASetInputLayout) {
         AkCtxCache *cc = ak_get_cache_c(c, (void *)(uintptr_t)c->rcx);
         void *il = (void *)(uintptr_t)c->rdx;
-        if (cc->il_valid && cc->il == il) return 1;
+        if (cc->il_valid && cc->il == il) { c->rsp += 8; return 1; }
         cc->il = il; cc->il_valid = 1;
         function->shim(c, target);
     } else if (function->shim == T_ID3D11DeviceContext_IASetPrimitiveTopology) {
         AkCtxCache *cc = ak_get_cache_c(c, (void *)(uintptr_t)c->rcx);
         uint32_t topo = (uint32_t)c->rdx;
-        if (cc->topo_valid && cc->topo == topo) return 1;
+        if (cc->topo_valid && cc->topo == topo) { c->rsp += 8; return 1; }
         cc->topo = topo; cc->topo_valid = 1;
         function->shim(c, target);
     } else if (function->shim == T_ID3D11DeviceContext_RSSetState) {
         AkCtxCache *cc = ak_get_cache_c(c, (void *)(uintptr_t)c->rcx);
         void *rs = (void *)(uintptr_t)c->rdx;
-        if (cc->rs_valid && cc->rs == rs) return 1;
+        if (cc->rs_valid && cc->rs == rs) { c->rsp += 8; return 1; }
         cc->rs = rs; cc->rs_valid = 1;
         function->shim(c, target);
     } else if (function->shim == T_ID3D11DeviceContext_OMSetDepthStencilState) {
         AkCtxCache *cc = ak_get_cache_c(c, (void *)(uintptr_t)c->rcx);
         void *dss = (void *)(uintptr_t)c->rdx;
         uint32_t ref = (uint32_t)c->r8;
-        if (cc->dss_valid && cc->dss == dss && cc->dss_ref == ref) return 1;
+        if (cc->dss_valid && cc->dss == dss && cc->dss_ref == ref) { c->rsp += 8; return 1; }
         cc->dss = dss; cc->dss_ref = ref; cc->dss_valid = 1;
         function->shim(c, target);
     } else if (function->shim == T_ID3D11DeviceContext_OMSetBlendState) {
@@ -965,7 +1059,7 @@ static int call_known_function(CPU *c, uint64_t target) {
         uint32_t mask = (uint32_t)c->r9;
         uint8_t has_f = bf ? 1 : 0;
         if (cc->blend_valid && cc->blend == bl && cc->blend_mask == mask && cc->blend_has_f == has_f &&
-            (!has_f || memcmp(cc->blend_f, bf, 16) == 0)) return 1;
+            (!has_f || memcmp(cc->blend_f, bf, 16) == 0)) { c->rsp += 8; return 1; }
         cc->blend = bl; cc->blend_mask = mask; cc->blend_has_f = has_f;
         if (has_f) memcpy(cc->blend_f, bf, 16);
         cc->blend_valid = 1;
@@ -976,7 +1070,7 @@ static int call_known_function(CPU *c, uint64_t target) {
         void **bufs = (void **)(uintptr_t)c->r9;
         if (bufs && slot + n <= 14 && n > 0) {
             uint16_t m = (uint16_t)(((1u << n) - 1u) << slot);
-            if ((cc->vscb_mask & m) == m && memcmp(&cc->vscb[slot], bufs, n * sizeof(void *)) == 0) return 1;
+            if ((cc->vscb_mask & m) == m && memcmp(&cc->vscb[slot], bufs, n * sizeof(void *)) == 0) { c->rsp += 8; return 1; }
             memcpy(&cc->vscb[slot], bufs, n * sizeof(void *));
             cc->vscb_mask |= m;
         } else { cc->vscb_mask = 0; }
@@ -987,7 +1081,7 @@ static int call_known_function(CPU *c, uint64_t target) {
         void **bufs = (void **)(uintptr_t)c->r9;
         if (bufs && slot + n <= 14 && n > 0) {
             uint16_t m = (uint16_t)(((1u << n) - 1u) << slot);
-            if ((cc->pscb_mask & m) == m && memcmp(&cc->pscb[slot], bufs, n * sizeof(void *)) == 0) return 1;
+            if ((cc->pscb_mask & m) == m && memcmp(&cc->pscb[slot], bufs, n * sizeof(void *)) == 0) { c->rsp += 8; return 1; }
             memcpy(&cc->pscb[slot], bufs, n * sizeof(void *));
             cc->pscb_mask |= m;
         } else { cc->pscb_mask = 0; }
@@ -998,7 +1092,7 @@ static int call_known_function(CPU *c, uint64_t target) {
         void **smps = (void **)(uintptr_t)c->r9;
         if (smps && slot + n <= 16 && n > 0) {
             uint16_t m = (uint16_t)(((1u << n) - 1u) << slot);
-            if ((cc->pssmp_mask & m) == m && memcmp(&cc->pssmp[slot], smps, n * sizeof(void *)) == 0) return 1;
+            if ((cc->pssmp_mask & m) == m && memcmp(&cc->pssmp[slot], smps, n * sizeof(void *)) == 0) { c->rsp += 8; return 1; }
             memcpy(&cc->pssmp[slot], smps, n * sizeof(void *));
             cc->pssmp_mask |= m;
         } else { cc->pssmp_mask = 0; }
@@ -1009,7 +1103,7 @@ static int call_known_function(CPU *c, uint64_t target) {
         void **smps = (void **)(uintptr_t)c->r9;
         if (smps && slot + n <= 16 && n > 0) {
             uint16_t m = (uint16_t)(((1u << n) - 1u) << slot);
-            if ((cc->vssmp_mask & m) == m && memcmp(&cc->vssmp[slot], smps, n * sizeof(void *)) == 0) return 1;
+            if ((cc->vssmp_mask & m) == m && memcmp(&cc->vssmp[slot], smps, n * sizeof(void *)) == 0) { c->rsp += 8; return 1; }
             memcpy(&cc->vssmp[slot], smps, n * sizeof(void *));
             cc->vssmp_mask |= m;
         } else { cc->vssmp_mask = 0; }
@@ -1018,7 +1112,7 @@ static int call_known_function(CPU *c, uint64_t target) {
         AkCtxCache *cc = ak_get_cache_c(c, (void *)(uintptr_t)c->rcx);
         void *ib = (void *)(uintptr_t)c->rdx;
         uint32_t fmt = (uint32_t)c->r8, off = (uint32_t)c->r9;
-        if (cc->ib_valid && cc->ib == ib && cc->ib_fmt == fmt && cc->ib_off == off) return 1;
+        if (cc->ib_valid && cc->ib == ib && cc->ib_fmt == fmt && cc->ib_off == off) { c->rsp += 8; return 1; }
         cc->ib = ib; cc->ib_fmt = fmt; cc->ib_off = off; cc->ib_valid = 1;
         function->shim(c, target);
     } else if (function->shim == T_ID3D11DeviceContext_ClearState ||
@@ -1027,34 +1121,108 @@ static int call_known_function(CPU *c, uint64_t target) {
         ak_inval_cache_c(c, (void *)(uintptr_t)c->rcx);
         function->shim(c, target);
     } else if (function->shim == T_ID3D11DeviceContext_GetData) {
-        __atomic_fetch_add(&ak_prof_gds, 1, __ATOMIC_RELAXED);
+        static void *s_last_q = NULL; static uint32_t s_q_spins = 0;
         void *qptr = (void *)(uintptr_t)c->rdx;
         void *pdata = (void *)(uintptr_t)c->r8;
         uint32_t dsize = (uint32_t)c->r9;
         uint32_t *pflags = (uint32_t *)(uintptr_t)(c->rsp + 0x28ull);
-        uint32_t awf = ak_aw_flags();
-        if ((awf & 4u) && dsize == 8u && qptr == g_ak_last_query) *pflags |= 1u;
-        function->shim(c, target);
-        if ((awf & 4u) == 0u && (uint32_t)c->rax == 1u && dsize == 8u && pdata) {
-            *(uint64_t *)pdata = 1ull; c->rax = 0;
-        } else if ((uint32_t)c->rax == 1u && qptr == g_ak_last_query) {
-            g_ak_query_spins++;
-            if ((awf & 4u) && g_ak_query_spins > 3u && dsize == 8u && pdata) { *(uint64_t *)pdata = 1ull; c->rax = 0; g_ak_query_spins = 0; }
-            else if (g_ak_query_spins > 12u) sched_yield();
-        } else {
-            g_ak_last_query = ((uint32_t)c->rax == 1u) ? qptr : NULL;
-            g_ak_query_spins = 0;
+        int32_t occ_mode = ak_v17_shm_i32(208u, 2);
+        if (ak_occ_has(qptr)) {
+            if (occ_mode == 2) {
+                if (pdata && dsize >= 8u) *(uint64_t *)pdata = 64ull;
+                else if (pdata && dsize >= 4u) *(uint32_t *)pdata = 1u;
+                c->rax = 0;
+                AK_RET1();
+            }
+            __atomic_fetch_add(&ak_prof_gds, 1, __ATOMIC_RELAXED);
+            if (occ_mode == 1 && pflags) *pflags |= 1u;
+            function->shim(c, target);
+            if ((uint32_t)c->rax == 1u) {
+                if (occ_mode == 1) {
+                    if (pdata && dsize >= 8u) *(uint64_t *)pdata = 64ull;
+                    else if (pdata && dsize >= 4u) *(uint32_t *)pdata = 1u;
+                    c->rax = 0;
+                } else if (qptr == s_last_q && ++s_q_spins > 8u) {
+                    if (pdata && dsize >= 8u) *(uint64_t *)pdata = 64ull;
+                    else if (pdata && dsize >= 4u) *(uint32_t *)pdata = 1u;
+                    c->rax = 0; s_q_spins = 0;
+                } else { s_last_q = qptr; }
+            } else { s_last_q = NULL; s_q_spins = 0; }
+            AK_RET1();
         }
+        __atomic_fetch_add(&ak_prof_gds, 1, __ATOMIC_RELAXED);
+        function->shim(c, target);
+    } else if (function->shim == T_ID3D11DeviceContext_PSSetShaderResources) {
+        AkCtxCache *cc = ak_get_cache_c(c, (void *)(uintptr_t)c->rcx);
+        uint32_t slot = (uint32_t)c->rdx, n = (uint32_t)c->r8;
+        void **srvs = (void **)(uintptr_t)c->r9;
+        if (srvs && n > 0u && slot + n <= 32u) {
+            while (n > 0u && (cc->pssrv_mask & (1u << slot)) && *(cc->pssrv + slot) == *srvs) { ++slot; ++srvs; --n; }
+            if (n == 0u) AK_RET1();
+            while (n > 0u && (cc->pssrv_mask & (1u << (slot + n - 1u))) && *(cc->pssrv + slot + n - 1u) == *(srvs + n - 1u)) { --n; }
+            for (uint32_t i = 0; i < n; ++i) { *(cc->pssrv + slot + i) = *(srvs + i); cc->pssrv_mask |= (1u << (slot + i)); }
+            c->rdx = slot; c->r8 = n; c->r9 = (uint64_t)(uintptr_t)srvs;
+        } else { cc->pssrv_mask = 0; }
+        function->shim(c, target);
+    } else if (function->shim == T_ID3D11DeviceContext_VSSetShaderResources) {
+        AkCtxCache *cc = ak_get_cache_c(c, (void *)(uintptr_t)c->rcx);
+        uint32_t slot = (uint32_t)c->rdx, n = (uint32_t)c->r8;
+        void **srvs = (void **)(uintptr_t)c->r9;
+        if (srvs && n > 0u && slot + n <= 16u) {
+            while (n > 0u && (cc->vssrv_mask & (uint16_t)(1u << slot)) && *(cc->vssrv + slot) == *srvs) { ++slot; ++srvs; --n; }
+            if (n == 0u) AK_RET1();
+            while (n > 0u && (cc->vssrv_mask & (uint16_t)(1u << (slot + n - 1u))) && *(cc->vssrv + slot + n - 1u) == *(srvs + n - 1u)) { --n; }
+            for (uint32_t i = 0; i < n; ++i) { *(cc->vssrv + slot + i) = *(srvs + i); cc->vssrv_mask |= (uint16_t)(1u << (slot + i)); }
+            c->rdx = slot; c->r8 = n; c->r9 = (uint64_t)(uintptr_t)srvs;
+        } else { cc->vssrv_mask = 0; }
+        function->shim(c, target);
+    } else if (function->shim == T_ID3D11DeviceContext_IASetVertexBuffers) {
+        AkCtxCache *cc = ak_get_cache_c(c, (void *)(uintptr_t)c->rcx);
+        uint32_t slot = (uint32_t)c->rdx, n = (uint32_t)c->r8;
+        void **vbs = (void **)(uintptr_t)c->r9;
+        const uint32_t *strs = (const uint32_t *)(uintptr_t)rd64(c->rsp + 0x28ull);
+        const uint32_t *offs = (const uint32_t *)(uintptr_t)rd64(c->rsp + 0x30ull);
+        if (vbs && strs && offs && n > 0u && slot + n <= 8u) {
+            uint8_t m = (uint8_t)(((1u << n) - 1u) << slot);
+            if ((cc->vb_mask & m) == m &&
+                memcmp(cc->vb + slot, vbs, n * sizeof(void *)) == 0 &&
+                memcmp(cc->vb_str + slot, strs, n * sizeof(uint32_t)) == 0 &&
+                memcmp(cc->vb_off + slot, offs, n * sizeof(uint32_t)) == 0) AK_RET1();
+            memcpy(cc->vb + slot, vbs, n * sizeof(void *));
+            memcpy(cc->vb_str + slot, strs, n * sizeof(uint32_t));
+            memcpy(cc->vb_off + slot, offs, n * sizeof(uint32_t));
+            cc->vb_mask |= m;
+        } else { cc->vb_mask = 0; }
+        function->shim(c, target);
+    } else if (function->shim == T_ID3D11Device_CreateQuery) {
+        const uint32_t *qd = (const uint32_t *)(uintptr_t)c->rdx;
+        void **ppq = (void **)(uintptr_t)c->r8;
+        function->shim(c, target);
+        if ((int32_t)c->rax >= 0 && qd && ppq && *ppq) {
+            uint32_t qt = *qd;
+            ak_occ_set_update(*ppq, (qt == 2u || qt == 4u) ? 1 : 0);
+        }
+    } else if (function->shim == T_ID3D11DeviceContext_Begin) {
+        void *qptr = (void *)(uintptr_t)c->rdx;
+        if (ak_v17_shm_i32(208u, 2) == 2 && ak_occ_has(qptr)) { g_ak_in_occ_bracket = 1; AK_RET1(); }
+        function->shim(c, target);
+    } else if (function->shim == T_ID3D11DeviceContext_End) {
+        void *qptr = (void *)(uintptr_t)c->rdx;
+        if (ak_occ_has(qptr)) {
+            if (g_ak_in_occ_bracket) { g_ak_in_occ_bracket = 0; AK_RET1(); }
+            if (ak_v17_shm_i32(208u, 2) == 2) AK_RET1();
+        }
+        function->shim(c, target);
     } else if (function->qx_kind == 1) {
         void *self = (void *)(uintptr_t)c->rcx;
         function->shim(c, target);
         if (c->rax == 1 && self && qx_on_release_one(self)) {
             __atomic_fetch_add(&g_ak_cache_epoch, 1u, __ATOMIC_RELEASE);
-            ak_inval_cache_c(c, NULL);
+            { AkCtxCache *_icc = ak_get_cache_c(c, NULL); AK_CLR_EXT_CACHE(_icc); } ak_inval_cache_c(c, NULL);
             c->rax = 0;
         } else if (c->rax == 0) {
             __atomic_fetch_add(&g_ak_cache_epoch, 1u, __ATOMIC_RELEASE);
-            ak_inval_cache_c(c, NULL);
+            { AkCtxCache *_icc = ak_get_cache_c(c, NULL); AK_CLR_EXT_CACHE(_icc); } ak_inval_cache_c(c, NULL);
         }
     } else if (function->qx_kind == 2) {
         const D3D11_BUFFER_DESC *bdesc = (const D3D11_BUFFER_DESC *)(uintptr_t)c->rdx;
@@ -1076,7 +1244,7 @@ static int call_known_function(CPU *c, uint64_t target) {
         const D3D11_TEXTURE2D_DESC *tdesc = (const D3D11_TEXTURE2D_DESC *)(uintptr_t)c->rdx;
         const void *init_data = (const void *)(uintptr_t)c->r8;
         void **pp_out = (void **)(uintptr_t)c->r9;
-        int poolable = (ak_aw_flags() & 2u) && tdesc && !init_data && pp_out &&
+        int poolable = 0 && tdesc && !init_data && pp_out &&
             tdesc->Usage == D3D11_USAGE_DEFAULT && tdesc->Width <= 2048u && tdesc->Height <= 2048u &&
             (tdesc->BindFlags & (D3D11_BIND_RENDER_TARGET | D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_UNORDERED_ACCESS)) == 0;
         D3D11_TEXTURE2D_DESC norm;
@@ -1343,7 +1511,7 @@ static volatile int g_d3d_init_done = 0;
 static CPU *g_wd_main_cpu = NULL;
 static CPU *g_wd_render_cpu = NULL;
 void I_dxgi_dll_CreateDXGIFactory(CPU *c) {
-    if (!g_wd_main_cpu) g_wd_main_cpu = c;
+    if (!g_wd_main_cpu) { g_wd_main_cpu = c; if (!g_ak_main_tid) __atomic_store_n(&g_ak_main_tid, (int32_t)syscall(__NR_gettid), __ATOMIC_RELAXED); }
     pthread_once(&libraries_once, open_libraries);
     create_factory(c, host_create_factory);
 }
