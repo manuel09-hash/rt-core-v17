@@ -36,7 +36,7 @@ jobs:
           ninja -C adrenotools_build
           mkdir -p out/lib
           find adrenotools_build -name "*.so" -exec cp -vt out/lib/ {} +
-          "$TOOLCHAIN/aarch64-linux-android29-clang++" -O2 -fPIC -shared android/arkham_vk.cpp -Ilibadrenotools/include -Lout/lib -ladrenotools -llog -ldl -static-libstdc++ -o out/lib/libarkham_vk.so
+          "$TOOLCHAIN/aarch64-linux-android29-clang++" -O2 -fPIC -shared -std=c++17 android/arkham_vk.cpp -Idxvk/include/vulkan/include -Ilibadrenotools/include -Lout/lib -ladrenotools -lz -llog -ldl -static-libstdc++ -o out/lib/libarkham_vk.so
           ls -lh out/lib/
 
       - name: Build REAL ZeroFGLabs/ZeroFG v1.3.0 (libzerofg.a)
@@ -117,3 +117,9 @@ jobs:
           tar -czf dxvk-android-arm64.tar.gz -C out .
           gh release view latest-build >/dev/null 2>&1 || gh release create latest-build --title 'Latest Build' --notes 'Rolling automated build'
           gh release upload latest-build dxvk-android-arm64.tar.gz --clobber
+
+      - name: Upload V19 DXVK & ArkhamVK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dxvk-v19-arm64
+          path: out/lib/*.so

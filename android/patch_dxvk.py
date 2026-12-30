@@ -100,3 +100,13 @@ print('diag patched')
 
 import os, runpy
 runpy.run_path(os.path.join(os.path.dirname(__file__), 'patch_dxvk_postfx.py'))
+
+wsi_plat = 'src/wsi/sdl3/wsi_platform_sdl3.cpp'
+wpt = open(wsi_plat).read()
+if '<cstdlib>' not in wpt: wpt = '#include <cstdlib>' + chr(10) + wpt
+wpt = wpt.replace('!SDL_InitSubSystem(', '(!std::getenv("ARKHAM_HEADLESS_BAKE") && !SDL_InitSubSystem(')
+wpt = wpt.replace('SDL_InitSubSystem(SDL_INIT_VIDEO))', 'SDL_InitSubSystem(SDL_INIT_VIDEO)))')
+wpt = wpt.replace('!SDL_Init(', '(!std::getenv("ARKHAM_HEADLESS_BAKE") && !SDL_Init(')
+wpt = wpt.replace('SDL_Init(SDL_INIT_VIDEO))', 'SDL_Init(SDL_INIT_VIDEO)))')
+open(wsi_plat, 'w').write(wpt)
+print('Patched headless SDL3 WSI guard')
