@@ -635,8 +635,8 @@ static PFN_getMemProps  g_real_get_mem_props  = NULL;
 static PFN_getMemProps2 g_real_get_mem_props2 = NULL;
 
 static void clamp_vk_heaps(struct VkPhysMemProps64* mp, void* pNext) {
-    const uint64_t maxHeap = 3584ULL << 20;
-    const uint64_t maxBdg  = 1792ULL << 20;
+    const uint64_t maxHeap = 6144ULL << 20;
+    const uint64_t maxBdg  = 3072ULL << 20;
     if (mp) {
         uint32_t n = mp->heapCnt <= 0x10u ? mp->heapCnt : 0x10u;
         for (uint32_t i = 0; i < n; i++) {
