@@ -1030,6 +1030,10 @@ void rt_thread_signals(void) {
 }
 void rt_init(void) {
     rt_strict = getenv("RT_STRICT") != NULL;
+    if (!rt_log_copy) {
+        rt_log_copy = fopen("/sdcard/Download/ak_v18_rt.log", "w");
+        if (rt_log_copy) setvbuf(rt_log_copy, NULL, _IONBF, 0);
+    }
     rt_thread_signals();
     struct sigaction action;
     memset(&action, 0, sizeof action);
