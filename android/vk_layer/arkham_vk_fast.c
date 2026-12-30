@@ -617,6 +617,52 @@ static void* g_self_lib = NULL;
 static PFN_gipa g_real_gipa = NULL;
 static PFN_createInst g_real_create_inst = NULL;
 static PFN_getProps g_real_get_props = NULL;
+
+struct VkMemType64 { uint32_t propFlags; uint32_t heapIdx; };
+struct VkMemHeap64 { uint64_t size; uint32_t flags; uint32_t pad; };
+struct VkPhysMemProps64 {
+    uint32_t typeCnt; struct VkMemType64 types[0x20];
+    uint32_t heapCnt; struct VkMemHeap64 heaps[0x10];
+};
+struct VkPhysMemProps2_64 { int32_t sType; void* pNext; struct VkPhysMemProps64 props; };
+struct VkMemBudgetEXT64 { int32_t sType; void* pNext; uint64_t heapBudget[0x10]; uint64_t heapUsage[0x10]; };
+_Static_assert(sizeof(struct VkMemHeap64) == 16, "VkMemHeap64");
+_Static_assert(__builtin_offsetof(struct VkPhysMemProps64, heaps) == 264, "heaps_off");
+_Static_assert(__builtin_offsetof(struct VkPhysMemProps2_64, props) == 16, "props2_off");
+typedef void (*PFN_getMemProps)(VkPhysicalDevice, struct VkPhysMemProps64*);
+typedef void (*PFN_getMemProps2)(VkPhysicalDevice, struct VkPhysMemProps2_64*);
+static PFN_getMemProps  g_real_get_mem_props  = NULL;
+static PFN_getMemProps2 g_real_get_mem_props2 = NULL;
+
+static void clamp_vk_heaps(struct VkPhysMemProps64* mp, void* pNext) {
+    const uint64_t maxHeap = 1536ULL << 20;
+    const uint64_t maxBdg  = 1152ULL << 20;
+    if (mp) {
+        uint32_t n = mp->heapCnt <= 0x10u ? mp->heapCnt : 0x10u;
+        for (uint32_t i = 0; i < n; i++) {
+            if ((mp->heaps + i)->size > maxHeap) (mp->heaps + i)->size = maxHeap;
+        }
+    }
+    struct VkBaseHeader* cur = (struct VkBaseHeader*)pNext;
+    while (cur) {
+        if (cur->sType == 1000237000) {
+            struct VkMemBudgetEXT64* b = (struct VkMemBudgetEXT64*)cur;
+            for (int i = 0; i < 0x10; i++) if (*(b->heapBudget + i) > maxBdg) *(b->heapBudget + i) = maxBdg;
+        }
+        cur = (struct VkBaseHeader*)cur->pNext;
+    }
+}
+static void shim_vkGetPhysicalDeviceMemoryProperties(VkPhysicalDevice pd, struct VkPhysMemProps64* pMP) {
+    if (!g_real_get_mem_props || !pMP) return;
+    g_real_get_mem_props(pd, pMP);
+    clamp_vk_heaps(pMP, NULL);
+}
+static void shim_vkGetPhysicalDeviceMemoryProperties2(VkPhysicalDevice pd, struct VkPhysMemProps2_64* pMP2) {
+    if (!g_real_get_mem_props2 || !pMP2) return;
+    g_real_get_mem_props2(pd, pMP2);
+    clamp_vk_heaps(&pMP2->props, pMP2->pNext);
+}
+
 static PFN_getProps2 g_real_get_props2 = NULL;
 static PFN_getFeat g_real_get_feat = NULL;
 static PFN_getFeat2 g_real_get_feat2 = NULL;
@@ -1314,6 +1360,9 @@ static VkResult shim_vkCreateInstance(const void* pCI, const void* pAlloc, VkIns
         VkInstance inst = *pInst;
         ak_sv_on_instance(inst, (void*)g_real_gipa);
         g_real_get_props  = (PFN_getProps)g_real_gipa(inst, "vkGetPhysicalDeviceProperties");
+        g_real_get_mem_props  = (PFN_getMemProps)g_real_gipa(inst, "vkGetPhysicalDeviceMemoryProperties");
+        g_real_get_mem_props2 = (PFN_getMemProps2)g_real_gipa(inst, "vkGetPhysicalDeviceMemoryProperties2");
+        if (!g_real_get_mem_props2) g_real_get_mem_props2 = (PFN_getMemProps2)g_real_gipa(inst, "vkGetPhysicalDeviceMemoryProperties2KHR");
         g_real_get_props2 = (PFN_getProps2)g_real_gipa(inst, "vkGetPhysicalDeviceProperties2");
         if (!g_real_get_props2) g_real_get_props2 = (PFN_getProps2)g_real_gipa(inst, "vkGetPhysicalDeviceProperties2KHR");
         g_real_get_feat   = (PFN_getFeat)g_real_gipa(inst, "vkGetPhysicalDeviceFeatures");
@@ -1339,6 +1388,8 @@ __attribute__((visibility("default"))) PFN_vkVoidFunction vkGetInstanceProcAddr(
     if (!strcmp(pName, "vkEnumerateDeviceExtensionProperties")) return (PFN_vkVoidFunction)shim_vkEnumerateDeviceExtensionProperties;
     if (!strcmp(pName, "vkGetPhysicalDeviceSurfaceCapabilitiesKHR") && g_real_surf_caps) return (PFN_vkVoidFunction)shim_vkGetPhysicalDeviceSurfaceCapabilitiesKHR;
     if (!strcmp(pName, "vkGetPhysicalDeviceSurfaceCapabilities2KHR") && g_real_surf_caps2) return (PFN_vkVoidFunction)shim_vkGetPhysicalDeviceSurfaceCapabilities2KHR;
+    if (!strcmp(pName, "vkGetPhysicalDeviceMemoryProperties") && g_real_get_mem_props) return (PFN_vkVoidFunction)shim_vkGetPhysicalDeviceMemoryProperties;
+    if ((!strcmp(pName, "vkGetPhysicalDeviceMemoryProperties2") || !strcmp(pName, "vkGetPhysicalDeviceMemoryProperties2KHR")) && g_real_get_mem_props2) return (PFN_vkVoidFunction)shim_vkGetPhysicalDeviceMemoryProperties2;
     if (!strcmp(pName, "vkGetPhysicalDeviceProperties2") || !strcmp(pName, "vkGetPhysicalDeviceProperties2KHR")) return (PFN_vkVoidFunction)shim_vkGetPhysicalDeviceProperties2;
     if (!strcmp(pName, "vkGetPhysicalDeviceFeatures2") || !strcmp(pName, "vkGetPhysicalDeviceFeatures2KHR")) return (PFN_vkVoidFunction)shim_vkGetPhysicalDeviceFeatures2;
     if (!strcmp(pName, "vkCreateDevice")) return (PFN_vkVoidFunction)shim_vkCreateDevice;
