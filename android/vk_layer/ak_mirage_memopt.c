@@ -1,8 +1,8 @@
 #define _GNU_SOURCE
+#include <sys/types.h>
 #include <dirent.h>
 #include <dlfcn.h>
 #include <fcntl.h>
-#include <malloc.h>
 #include <pthread.h>
 #include <sched.h>
 #include <stdint.h>
@@ -11,6 +11,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
 typedef int   (*pfn_mallopt_t)(int, int);
@@ -84,7 +85,7 @@ static int pin_hot_threads_and_boost(void) {
     if (!d) return 0;
     struct { int32_t tid; unsigned long dt; } top[0x8];
     memset(top, 0, sizeof(top));
-    int32_t self_gov = (int32_t)pthread_gettid_np(pthread_self());
+    int32_t self_gov = (int32_t)syscall(178);
     if (g_has_split_cpus) sched_setaffinity(self_gov, sizeof(cpu_set_t), &g_slow_cpus);
 
     struct dirent *de;
@@ -242,25 +243,15 @@ static void write_xray_and_cpu(int sec, int hot_n) {
     long x4_mhz = read_cpu_cur_mhz(7), big_mhz = read_cpu_cur_mhz(5);
     FILE *o = fopen("/sdcard/Download/ArkhamKnightRecomp/ak_smaps_xray.txt", "w");
     if (o) {
-        fprintf(o,
-            "t=%ds | CPU X4=%ldMHz Big=%ldMHz pinnedHot=%d | AppRSS=%ldMB SysUsed=%ldMB Free=%ldMB
-"
-            "  GPU_KGSL_DMABUF       = %ld MB
-"
-            "  UE3_VirtualAlloc_Anon = %ld MB
-"
-            "  Scudo_Native_Malloc   = %ld MB
-"
-            "  AOT_libarkham_knight  = %ld MB
-"
-            "  BmSDK_NoRoslyn_Host   = %ld MB
-"
-            "  DXVK_Turnip_Driver    = %ld MB
-"
-            "  Mapped_Files_Other    = %ld MB
-",
-            sec, x4_mhz, big_mhz, hot_n, rss, sys_mb, avl,
-            b_gpu >> 10, b_anon >> 10, b_scudo >> 10, b_ak >> 10, b_clr >> 10, b_vk >> 10, b_file >> 10);
+        fprintf(o, "t=%ds | CPU X4=%ldMHz Big=%ldMHz pinnedHot=%d | AppRSS=%ldMB SysUsed=%ldMB Free=%ldMB%c",
+            sec, x4_mhz, big_mhz, hot_n, rss, sys_mb, avl, 10);
+        fprintf(o, "  GPU_KGSL_DMABUF       = %ld MB%c", b_gpu >> 10, 10);
+        fprintf(o, "  UE3_VirtualAlloc_Anon = %ld MB%c", b_anon >> 10, 10);
+        fprintf(o, "  Scudo_Native_Malloc   = %ld MB%c", b_scudo >> 10, 10);
+        fprintf(o, "  AOT_libarkham_knight  = %ld MB%c", b_ak >> 10, 10);
+        fprintf(o, "  BmSDK_NoRoslyn_Host   = %ld MB%c", b_clr >> 10, 10);
+        fprintf(o, "  DXVK_Turnip_Driver    = %ld MB%c", b_vk >> 10, 10);
+        fprintf(o, "  Mapped_Files_Other    = %ld MB%c", b_file >> 10, 10);
         fclose(o);
     }
 }
@@ -270,7 +261,7 @@ static void *wicked_cpu_ram_gov(void *arg) {
     init_cpu_topology_and_adpf();
     int sec = 0;
     for (;;) {
-        usleep(2000000);
+        sleep(2);
         sec += 2;
         int hot_n = pin_hot_threads_and_boost();
         drop_stream_pagecache();
@@ -299,8 +290,7 @@ __attribute__((constructor)) static void wicked_boot_init(void) {
         "dxvk.enableGraphicsPipelineLibrary = Auto; dxvk.trackPipelineLifetime = True; "
         "d3d11.relaxedBarriers = True; d3d11.ignoreGraphicsBarriers = True; "
         "d3d11.constantBufferRangeCheck = False; d3d11.maxImplicitDiscardSize = 64; "
-        "d3d11.cachedDynamicResources = \"\"; d3d11.maxFrameLatency = 2; "
-        "dxgi.syncInterval = 0; dxgi.tearFree = False", 1);
+        "d3d11.maxFrameLatency = 2; dxgi.syncInterval = 0; dxgi.tearFree = False", 1);
     g_mallopt = (pfn_mallopt_t)dlsym(RTLD_DEFAULT, "mallopt");
     if (g_mallopt) { g_mallopt(-100, 0); g_mallopt(-104, 0); }
     pthread_t t;

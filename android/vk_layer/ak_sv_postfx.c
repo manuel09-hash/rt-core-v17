@@ -48,21 +48,35 @@ typedef struct {
     uint32_t dependencyCount; const void *pDependencies;
 } VkRenderPassCreateInfo;
 
+typedef VkResult (*pfn_createSwap_t)(VkDevice, const void*, const void*, VkSwapchainKHR*);
+typedef VkResult (*pfn_queuePresent_t)(VkQueue, const void*);
+typedef VkResult (*pfn_createImg_t)(VkDevice, const VkImageCreateInfo*, const void*, VkImage*);
+typedef void     (*pfn_destroyImg_t)(VkDevice, VkImage, const void*);
+typedef VkResult (*pfn_createView_t)(VkDevice, const VkImageViewCreateInfo*, const void*, VkImageView*);
+typedef VkResult (*pfn_createRP_t)(VkDevice, const VkRenderPassCreateInfo*, const void*, VkRenderPass*);
+typedef VkResult (*pfn_createGP_t)(VkDevice, VkPipelineCache, uint32_t, const void*, const void*, VkPipeline*);
+typedef VkResult (*pfn_createCP_t)(VkDevice, VkPipelineCache, uint32_t, const void*, const void*, VkPipeline*);
+typedef VkResult (*pfn_createCmdPool_t)(VkDevice, const void*, const void*, VkCommandPool*);
+typedef void     (*pfn_destroyCmdPool_t)(VkDevice, VkCommandPool, const void*);
+typedef void     (*pfn_trimCmdPool_t)(VkDevice, VkCommandPool, VkFlags);
+typedef VkResult (*pfn_beginCB_t)(VkCommandBuffer, const void*);
+typedef void     (*pfn_cmdBindPipe_t)(VkCommandBuffer, uint32_t, VkPipeline);
+
 static VkDevice g_sv_dev = NULL;
 static PFN_gdpa_t g_sv_gdpa = NULL;
-static VkResult (*p_createSwap)(VkDevice, const void*, const void*, VkSwapchainKHR*) = NULL;
-static VkResult (*p_queuePresent)(VkQueue, const void*) = NULL;
-static VkResult (*p_createImg)(VkDevice, const VkImageCreateInfo*, const void*, VkImage*) = NULL;
-static void     (*p_destroyImg)(VkDevice, VkImage, const void*) = NULL;
-static VkResult (*p_createView)(VkDevice, const VkImageViewCreateInfo*, const void*, VkImageView*) = NULL;
-static VkResult (*p_createRP)(VkDevice, const VkRenderPassCreateInfo*, const void*, VkRenderPass*) = NULL;
-static VkResult (*p_createGP)(VkDevice, VkPipelineCache, uint32_t, const void*, const void*, VkPipeline*) = NULL;
-static VkResult (*p_createCP)(VkDevice, VkPipelineCache, uint32_t, const void*, const void*, VkPipeline*) = NULL;
-static VkResult (*p_createCmdPool)(VkDevice, const void*, const void*, VkCommandPool*) = NULL;
-static void     (*p_destroyCmdPool)(VkDevice, VkCommandPool, const void*) = NULL;
-static void     (*p_trimCmdPool)(VkDevice, VkCommandPool, VkFlags) = NULL;
-static VkResult (*p_beginCB)(VkCommandBuffer, const void*) = NULL;
-static void     (*p_cmdBindPipe)(VkCommandBuffer, uint32_t, VkPipeline) = NULL;
+static pfn_createSwap_t     p_createSwap = NULL;
+static pfn_queuePresent_t   p_queuePresent = NULL;
+static pfn_createImg_t      p_createImg = NULL;
+static pfn_destroyImg_t     p_destroyImg = NULL;
+static pfn_createView_t     p_createView = NULL;
+static pfn_createRP_t       p_createRP = NULL;
+static pfn_createGP_t       p_createGP = NULL;
+static pfn_createCP_t       p_createCP = NULL;
+static pfn_createCmdPool_t  p_createCmdPool = NULL;
+static pfn_destroyCmdPool_t p_destroyCmdPool = NULL;
+static pfn_trimCmdPool_t    p_trimCmdPool = NULL;
+static pfn_beginCB_t        p_beginCB = NULL;
+static pfn_cmdBindPipe_t    p_cmdBindPipe = NULL;
 
 typedef struct { uintptr_t cb; VkPipeline gfx_pipe; } AkCbState;
 static AkCbState g_cb_state[0x40];
@@ -102,7 +116,7 @@ void ak_encfast_bind_pipe(VkCommandBuffer cb, uint32_t bindPoint, VkPipeline pip
 
 static inline int is_bc_fmt(uint32_t fmt) { return (fmt >= 131u && fmt <= 146u); }
 int ak_mipshield_create_image(VkDevice dev, const VkImageCreateInfo *pCI, const void *pAlloc, VkImage *pImg) {
-    if (!p_createImg && g_sv_gdpa && dev) p_createImg = (__typeof__(p_createImg))g_sv_gdpa(dev, "vkCreateImage");
+    if (!p_createImg && g_sv_gdpa && dev) p_createImg = (pfn_createImg_t)g_sv_gdpa(dev, "vkCreateImage");
     if (!p_createImg) return -1;
     VkResult r = p_createImg(dev, pCI, pAlloc, pImg);
     if (r == 0 && pCI && pImg && *pImg) {
@@ -116,7 +130,7 @@ int ak_mipshield_create_image(VkDevice dev, const VkImageCreateInfo *pCI, const 
     return (int)r;
 }
 void ak_mipshield_destroy_image(VkDevice dev, VkImage img, const void *pAlloc) {
-    if (!p_destroyImg && g_sv_gdpa && dev) p_destroyImg = (__typeof__(p_destroyImg))g_sv_gdpa(dev, "vkDestroyImage");
+    if (!p_destroyImg && g_sv_gdpa && dev) p_destroyImg = (pfn_destroyImg_t)g_sv_gdpa(dev, "vkDestroyImage");
     if (img) {
         uint32_t h = (uint32_t)((img >> 4) ^ (img >> 17)) & 0x1FFFu;
         if ((g_img_tbl + h)->img == img) (g_img_tbl + h)->img = 0;
@@ -124,7 +138,7 @@ void ak_mipshield_destroy_image(VkDevice dev, VkImage img, const void *pAlloc) {
     if (p_destroyImg) p_destroyImg(dev, img, pAlloc);
 }
 int ak_mipshield_create_view(VkDevice dev, const VkImageViewCreateInfo *pCI, const void *pAlloc, VkImageView *pView) {
-    if (!p_createView && g_sv_gdpa && dev) p_createView = (__typeof__(p_createView))g_sv_gdpa(dev, "vkCreateImageView");
+    if (!p_createView && g_sv_gdpa && dev) p_createView = (pfn_createView_t)g_sv_gdpa(dev, "vkCreateImageView");
     if (!p_createView) return -1;
     if (pCI && pCI->image && pCI->subresourceRange.levelCount >= 3u && is_bc_fmt(pCI->format)) {
         uint32_t h = (uint32_t)((pCI->image >> 4) ^ (pCI->image >> 17)) & 0x1FFFu;
@@ -162,7 +176,7 @@ void ak_memgov_destroy_cmdpool(VkDevice dev, VkCommandPool pool, const void *pAl
 }
 
 int ak_mirage_rpnone_create_rp(VkDevice dev, const VkRenderPassCreateInfo *pCI, const void *pAlloc, VkRenderPass *pRP) {
-    if (!p_createRP && g_sv_gdpa && dev) p_createRP = (__typeof__(p_createRP))g_sv_gdpa(dev, "vkCreateRenderPass");
+    if (!p_createRP && g_sv_gdpa && dev) p_createRP = (pfn_createRP_t)g_sv_gdpa(dev, "vkCreateRenderPass");
     if (!p_createRP) return -1;
     if (pCI && pCI->attachmentCount > 0 && pCI->attachmentCount <= 8u && pCI->pAttachments) {
         VkAttachmentDescription atts[0x10]; int mod = 0;
@@ -182,24 +196,23 @@ int ak_mirage_rpnone_create_rp(VkDevice dev, const VkRenderPassCreateInfo *pCI, 
 }
 
 void ak_sv_on_instance(void *inst, void *gipa) { (void)inst; (void)gipa; }
-#define GDPA_GET(fn, nm) fn = (__typeof__(fn))g_sv_gdpa(g_sv_dev, nm)
 void ak_sv_on_device(void *pd, void *dev, void *gdpa) {
     (void)pd; g_sv_dev = (VkDevice)dev; g_sv_gdpa = (PFN_gdpa_t)gdpa;
     if (!g_sv_dev || !g_sv_gdpa) return;
-    GDPA_GET(p_createSwap, "vkCreateSwapchainKHR");
-    GDPA_GET(p_queuePresent, "vkQueuePresentKHR");
-    GDPA_GET(p_createImg, "vkCreateImage");
-    GDPA_GET(p_destroyImg, "vkDestroyImage");
-    GDPA_GET(p_createView, "vkCreateImageView");
-    GDPA_GET(p_createRP, "vkCreateRenderPass");
-    GDPA_GET(p_createGP, "vkCreateGraphicsPipelines");
-    GDPA_GET(p_createCP, "vkCreateComputePipelines");
-    GDPA_GET(p_createCmdPool, "vkCreateCommandPool");
-    GDPA_GET(p_destroyCmdPool, "vkDestroyCommandPool");
-    GDPA_GET(p_trimCmdPool, "vkTrimCommandPool");
-    if (!p_trimCmdPool) GDPA_GET(p_trimCmdPool, "vkTrimCommandPoolKHR");
-    GDPA_GET(p_beginCB, "vkBeginCommandBuffer");
-    GDPA_GET(p_cmdBindPipe, "vkCmdBindPipeline");
+    p_createSwap     = (pfn_createSwap_t)g_sv_gdpa(g_sv_dev, "vkCreateSwapchainKHR");
+    p_queuePresent   = (pfn_queuePresent_t)g_sv_gdpa(g_sv_dev, "vkQueuePresentKHR");
+    p_createImg      = (pfn_createImg_t)g_sv_gdpa(g_sv_dev, "vkCreateImage");
+    p_destroyImg     = (pfn_destroyImg_t)g_sv_gdpa(g_sv_dev, "vkDestroyImage");
+    p_createView     = (pfn_createView_t)g_sv_gdpa(g_sv_dev, "vkCreateImageView");
+    p_createRP       = (pfn_createRP_t)g_sv_gdpa(g_sv_dev, "vkCreateRenderPass");
+    p_createGP       = (pfn_createGP_t)g_sv_gdpa(g_sv_dev, "vkCreateGraphicsPipelines");
+    p_createCP       = (pfn_createCP_t)g_sv_gdpa(g_sv_dev, "vkCreateComputePipelines");
+    p_createCmdPool  = (pfn_createCmdPool_t)g_sv_gdpa(g_sv_dev, "vkCreateCommandPool");
+    p_destroyCmdPool = (pfn_destroyCmdPool_t)g_sv_gdpa(g_sv_dev, "vkDestroyCommandPool");
+    p_trimCmdPool    = (pfn_trimCmdPool_t)g_sv_gdpa(g_sv_dev, "vkTrimCommandPool");
+    if (!p_trimCmdPool) p_trimCmdPool = (pfn_trimCmdPool_t)g_sv_gdpa(g_sv_dev, "vkTrimCommandPoolKHR");
+    p_beginCB        = (pfn_beginCB_t)g_sv_gdpa(g_sv_dev, "vkBeginCommandBuffer");
+    p_cmdBindPipe    = (pfn_cmdBindPipe_t)g_sv_gdpa(g_sv_dev, "vkCmdBindPipeline");
 }
 
 int ak_sv_create_swapchain(void *dev, const void *pCI_raw, const void *pAlloc, uint64_t *pSwap) {
