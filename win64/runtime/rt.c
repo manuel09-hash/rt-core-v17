@@ -980,7 +980,7 @@ static void crash(int sig, siginfo_t *info, void *context_arg) {
         if (dladdr((void *)pc, &dpc) && dpc.dli_fname && strstr(dpc.dli_fname, "libc.so") &&
             dladdr((void *)lr, &dlr) && dlr.dli_fname && strstr(dlr.dli_fname, "libdxvk_d3d11.so")) {
             uint64_t x0 = (uint64_t)context->uc_mcontext.regs[0];
-            uint64_t x1 = (uint64_t)context->uc_mcontext.regs <inline-citation-chip>1</inline-citation-chip>;
+            uint64_t x1 = (uint64_t)*(context->uc_mcontext.regs + 1);
             uint64_t x2 = (uint64_t)context->uc_mcontext.regs[2];
             uint64_t fa = (uint64_t)(uintptr_t)info->si_addr;
             if (x0 && x1 && x2 > 0 && x2 <= 0x10000ull && fa >= x1 && fa < x1 + x2) {
