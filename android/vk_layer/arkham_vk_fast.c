@@ -635,8 +635,8 @@ static PFN_getMemProps  g_real_get_mem_props  = NULL;
 static PFN_getMemProps2 g_real_get_mem_props2 = NULL;
 
 static void clamp_vk_heaps(struct VkPhysMemProps64* mp, void* pNext) {
-    const uint64_t maxHeap = 6144ULL << 20;
-    const uint64_t maxBdg  = 3072ULL << 20;
+    const uint64_t maxHeap = 2560ULL << 20;
+    const uint64_t maxBdg  = 1792ULL << 20;
     if (mp) {
         uint32_t n = mp->heapCnt <= 0x10u ? mp->heapCnt : 0x10u;
         for (uint32_t i = 0; i < n; i++) {
@@ -647,7 +647,7 @@ static void clamp_vk_heaps(struct VkPhysMemProps64* mp, void* pNext) {
     while (cur) {
         if (cur->sType == 1000237000) {
             struct VkMemBudgetEXT64* b = (struct VkMemBudgetEXT64*)cur;
-            for (int i = 0; i < 0x10; i++) if (*(b->heapBudget + i) > maxBdg) *(b->heapBudget + i) = maxBdg;
+            uint64_t _live = __atomic_load_n(&g_vk_live_bytes, __ATOMIC_RELAXED); for (int i = 0; i < 0x10; i++) { if (*(b->heapBudget + i) > maxBdg) *(b->heapBudget + i) = maxBdg; if (*(b->heapBudget + i) > 0 && *(b->heapUsage + i) < _live) *(b->heapUsage + i) = _live; }
         }
         cur = (struct VkBaseHeader*)cur->pNext;
     }
@@ -656,6 +656,66 @@ static void shim_vkGetPhysicalDeviceMemoryProperties(VkPhysicalDevice pd, struct
     if (!g_real_get_mem_props || !pMP) return;
     g_real_get_mem_props(pd, pMP);
     clamp_vk_heaps(pMP, NULL);
+}
+typedef struct { uint32_t sType; const void *pNext; uint64_t allocationSize; uint32_t memoryTypeIndex; } AkVkMemAI;
+typedef VkResult (*PFN_akAllocMem)(VkDevice, const AkVkMemAI *, const void *, VkHandle64 *);
+typedef void     (*PFN_akFreeMem)(VkDevice, VkHandle64, const void *);
+static PFN_akAllocMem g_real_alloc_mem = NULL;
+static PFN_akFreeMem  g_real_free_mem  = NULL;
+static volatile uint64_t g_vk_live_bytes = 0;
+static volatile uint64_t g_vk_peak_bytes = 0;
+static volatile uint64_t g_vk_alloc_cnt  = 0;
+static pthread_mutex_t g_vk_mem_mu = PTHREAD_MUTEX_INITIALIZER;
+static struct { uint64_t h; uint64_t sz; } g_vk_mem_tbl[0x4000];
+static void ak_log_vram_stat(void) {
+    uint64_t n = __atomic_fetch_add(&g_vk_alloc_cnt, 1u, __ATOMIC_RELAXED);
+    if ((n & 0x3Fu) != 0u) return;
+    FILE *f = fopen("/sdcard/Download/ak_vram_live.txt", "w");
+    if (f) {
+        fprintf(f, "VRAM_Live=%lluMB VRAM_Peak=%lluMB Ops=%llu",
+            (unsigned long long)(__atomic_load_n(&g_vk_live_bytes, __ATOMIC_RELAXED) >> 20),
+            (unsigned long long)(__atomic_load_n(&g_vk_peak_bytes, __ATOMIC_RELAXED) >> 20),
+            (unsigned long long)n);
+        fclose(f);
+    }
+}
+static VkResult ak_mirage_vkAllocateMemory(VkDevice dev, const AkVkMemAI *pAI, const void *pAlloc, VkHandle64 *pMem) {
+    VkResult r = g_real_alloc_mem ? g_real_alloc_mem(dev, pAI, pAlloc, pMem) : -1;
+    if (r == 0 && pAI && pMem && *pMem) {
+        uint64_t h = (uint64_t)(*pMem), sz = pAI->allocationSize;
+        pthread_mutex_lock(&g_vk_mem_mu);
+        uint32_t ix = (uint32_t)((h * 11400714819323198485ULL) >> 50) & 0x3FFFu;
+        for (uint32_t k = 0; k < 0x100u; k++) {
+            uint32_t s = (ix + k) & 0x3FFFu;
+            if ((g_vk_mem_tbl + s)->h == 0u || (g_vk_mem_tbl + s)->h == h) {
+                (g_vk_mem_tbl + s)->h = h; (g_vk_mem_tbl + s)->sz = sz; break;
+            }
+        }
+        pthread_mutex_unlock(&g_vk_mem_mu);
+        uint64_t lv = __atomic_add_fetch(&g_vk_live_bytes, sz, __ATOMIC_RELAXED);
+        uint64_t pk = __atomic_load_n(&g_vk_peak_bytes, __ATOMIC_RELAXED);
+        if (lv > pk) __atomic_store_n(&g_vk_peak_bytes, lv, __ATOMIC_RELAXED);
+        ak_log_vram_stat();
+    }
+    return r;
+}
+static void ak_mirage_vkFreeMemory(VkDevice dev, VkHandle64 mem, const void *pAlloc) {
+    if (mem) {
+        uint64_t h = (uint64_t)mem, sz = 0;
+        pthread_mutex_lock(&g_vk_mem_mu);
+        uint32_t ix = (uint32_t)((h * 11400714819323198485ULL) >> 50) & 0x3FFFu;
+        for (uint32_t k = 0; k < 0x100u; k++) {
+            uint32_t s = (ix + k) & 0x3FFFu;
+            if ((g_vk_mem_tbl + s)->h == h) { sz = (g_vk_mem_tbl + s)->sz; (g_vk_mem_tbl + s)->h = 0u; (g_vk_mem_tbl + s)->sz = 0u; break; }
+        }
+        pthread_mutex_unlock(&g_vk_mem_mu);
+        if (sz > 0) {
+            uint64_t cur = __atomic_load_n(&g_vk_live_bytes, __ATOMIC_RELAXED);
+            __atomic_store_n(&g_vk_live_bytes, cur > sz ? (cur - sz) : 0u, __ATOMIC_RELAXED);
+            ak_log_vram_stat();
+        }
+    }
+    if (g_real_free_mem) g_real_free_mem(dev, mem, pAlloc);
 }
 static void shim_vkGetPhysicalDeviceMemoryProperties2(VkPhysicalDevice pd, struct VkPhysMemProps2_64* pMP2) {
     if (!g_real_get_mem_props2 || !pMP2) return;
@@ -917,6 +977,8 @@ static VkResult shim_vkCreateDevice(
         g_real_create_gfxp     = (PFN_createGfxP)g_real_gdpa(dev, "vkCreateGraphicsPipelines");
         g_real_create_compp    = (PFN_createCompP)g_real_gdpa(dev, "vkCreateComputePipelines");
         g_real_create_buf      = (PFN_createBuf)g_real_gdpa(dev, "vkCreateBuffer");
+        g_real_alloc_mem       = (PFN_akAllocMem)g_real_gdpa(dev, "vkAllocateMemory");
+        g_real_free_mem        = (PFN_akFreeMem)g_real_gdpa(dev, "vkFreeMemory");
         g_real_get_dev_buf_req = (PFN_getDevBufReq)g_real_gdpa(dev, "vkGetDeviceBufferMemoryRequirements");
         if (!g_real_get_dev_buf_req) g_real_get_dev_buf_req = (PFN_getDevBufReq)g_real_gdpa(dev, "vkGetDeviceBufferMemoryRequirementsKHR");
         g_real_create_bufv     = (PFN_createBufV)g_real_gdpa(dev, "vkCreateBufferView");
@@ -1303,6 +1365,8 @@ static VkResult shim_vkQueuePresentKHR(VkQueue q, const struct VkPresentInfo* pP
     return r;
 }
 static PFN_vkVoidFunction shim_vkGetDeviceProcAddr(VkDevice dev, const char* pName) {
+    if (pName && !strcmp(pName, "vkAllocateMemory") && g_real_alloc_mem) return (PFN_vkVoidFunction)ak_mirage_vkAllocateMemory;
+    if (pName && !strcmp(pName, "vkFreeMemory") && g_real_free_mem) return (PFN_vkVoidFunction)ak_mirage_vkFreeMemory;
     if (pName && !strcmp(pName, "vkCreateImage")) return (PFN_vkVoidFunction)ak_mipshield_create_image;
     if (pName && !strcmp(pName, "vkBeginCommandBuffer")) return (PFN_vkVoidFunction)ak_encfast_begin_cb;
     if (pName && !strcmp(pName, "vkCmdBindPipeline")) return (PFN_vkVoidFunction)ak_encfast_bind_pipe;
