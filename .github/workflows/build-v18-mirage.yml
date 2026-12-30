@@ -1,0 +1,242 @@
+name: Build V18 Mirage Scratch ARM64
+
+on:
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: manuel09-hash/ArkhamKnightRecompAndroid
+          ref: master
+          token: ${{ secrets.PRIV_TOKEN }}
+      - name: Download & Merge Gotham PGO Profile
+        env:
+          GH_TOKEN: ${{ secrets.PRIV_TOKEN }}
+        run: |
+          gh release download latest-build -R manuel09-hash/ArkhamKnightRecompAndroid -p "ak.profraw.gz" -D /tmp --clobber
+          gzip -df /tmp/ak.profraw.gz
+          PROFDATA=$(find "${ANDROID_NDK_LATEST_HOME:-/usr/local/lib/android/sdk/ndk}" /usr/local/lib/android/sdk/ndk -name llvm-profdata 2>/dev/null | head -n 1)
+          "$PROFDATA" merge -output=/tmp/ak.profdata /tmp/ak.profraw
+          ls -lh /tmp/ak.profdata
+
+      - name: Cache Compiled BatmanAK Objects
+        id: cache-ak
+        uses: actions/cache@v4
+        with:
+          path: |
+            build_ak
+            thinlto_cache
+          key: batmanak-obj-arm64-o3-neon-pgouse-v1-stso3-csp3-v18-mirage-scratch
+
+      - name: Cache SDL3 & Vulkan Headers
+        id: cache-sdl
+        uses: actions/cache@v4
+        with:
+          path: |
+            /tmp/SDL/include
+            /tmp/SDL/build-android/libSDL3.so
+            /tmp/Vulkan-Headers/include
+          key: sdl3-vulkan-arm64-v1
+
+      - name: Get SDL3 & Vulkan Headers + Build SDL3 ARM64
+        if: steps.cache-sdl.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 https://github.com/libsdl-org/SDL.git /tmp/SDL
+          git clone --depth 1 https://github.com/KhronosGroup/Vulkan-Headers.git /tmp/Vulkan-Headers
+          NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          cmake -S /tmp/SDL -B /tmp/SDL/build-android -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-29 -DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF
+          cmake --build /tmp/SDL/build-android -j$(nproc)
+
+      - name: Download & Compile BatmanAK (cached after first run)
+        if: steps.cache-ak.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.PRIV_TOKEN }}
+        run: |
+          mkdir -p ak_src build_ak
+          gh release download src-batmanak-v1 -R manuel09-hash/ArkhamKnightRecompAndroid -p batmanak-src.tar.gz -D /tmp
+          tar -xzf /tmp/batmanak-src.tar.gz -C ak_src
+          rm -f /tmp/batmanak-src.tar.gz
+          echo 'Step 8 runs apply_csp2_game_patches.py once cleanly'
+          NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          CC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang"
+          export CC
+          python3 scripts/v18_vector_xmm_pass.py ak_src physx_src
+          find ak_src -name '*.c' | sort | xargs -P $(nproc) -I{} bash -c 'f="$1"; out="build_ak/$(basename "$f" .c).o"; if grep -qE "__atomic_|cmpxchg|xchg|mfence|sfence|lfence|_mm_pause|sched_yield|WaitForSingleObject|WaitForMultipleObjects|SetEvent|ResetEvent|ReleaseSemaphore|CriticalSection|SRWLock|ConditionVariable|Interlocked|CreateThread|_beginthreadex|SwitchToThread|Sleep[(]" "$f"; then tso="-DRT_WRITE_TSO"; else tso="-DRT_TSO=0"; fi; "$CC" -O3 -fvectorize -fslp-vectorize -fno-trapping-math -fno-math-errno -ffp-contract=fast -flto=thin -march=armv8.4-a+lse+rcpc+dotprod+fp16 -mtune=cortex-a720 -fprofile-instr-use=/tmp/ak.profdata -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -fPIC -c -DHOST_SDL3 -D__ANDROID__ -DRT_RELAX_FP $tso -fno-strict-aliasing -fwrapv -Wno-everything -Iwin64/runtime -I. -Iak_src "$f" -o "$out"' _ {}
+          echo "=== BATMANAK COMPILE: $(ls build_ak/*.o | wc -l) / $(ls ak_src/*.c | wc -l) ==="
+
+      - name: Hot-Patch & Recompile code_0000.c + code_0200.c
+        env:
+          GH_TOKEN: ${{ secrets.PRIV_TOKEN }}
+        run: |
+          mkdir -p ak_src build_ak
+          if [ ! -f ak_src/code_0000.c ]; then
+            gh release download src-batmanak-v1 -R manuel09-hash/ArkhamKnightRecompAndroid -p batmanak-src.tar.gz -D /tmp
+            tar -xzf /tmp/batmanak-src.tar.gz -C ak_src
+            rm -f /tmp/batmanak-src.tar.gz
+          fi
+          sed -i '/^void F_14109ec20(CPU \*c) {/,/c->fn = 0x14109ec20ull;/ s|c->fn = 0x14109ec20ull;|c->fn = 0x14109ec20ull; { extern void rt_log(const char *, ...); extern uint32_t rt_thread_id(void); rt_log("[trace] InitD3DDevice enter tid=%u", rt_thread_id()); }|' ak_src/code_0200.c
+          sed -i '/^void F_14000b870(CPU \*c) {/,/^}/ s|R_rbp = (uint64_t)(rd64((uint64_t)(R_rbp + 0x2cull)));|{ extern uint64_t rt_wait_nonzero64(uint64_t); R_rbp = rt_wait_nonzero64(R_rbp + 0x2cull); }|' ak_src/code_0000.c
+          grep -q "InitD3DDevice enter" ak_src/code_0200.c
+          sed -i "s/if (zf) goto L_14109c6f2;/goto L_14109c6f2;/" ak_src/code_0200.c
+          grep -q "^    goto L_14109c6f2;" ak_src/code_0200.c
+          grep -q "rt_wait_nonzero64" ak_src/code_0000.c
+          NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          CC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang"
+          "$CC" -O3 -fvectorize -fslp-vectorize -flto=thin -march=armv8.4-a+lse+rcpc+dotprod+fp16 -mtune=cortex-a720 -fprofile-instr-use=/tmp/ak.profdata -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -fPIC -c -DHOST_SDL3 -D__ANDROID__ -DRT_RELAX_FP -DRT_WRITE_TSO -fno-trapping-math -fno-math-errno -ffp-contract=fast -fno-strict-aliasing -fwrapv -Wno-everything -Iwin64/runtime -I. -Iak_src ak_src/code_0000.c -o build_ak/code_0000.o
+          touch /tmp/ak_patch_gate_ts
+          sleep 1
+          python3 scripts/apply_csp2_game_patches.py ak_src
+          test -s ak_src/patched_manifest.txt
+          for base in $(cat ak_src/patched_manifest.txt); do
+            rm -f "build_ak/${base}.o"
+          done
+          export CC
+          cat ak_src/patched_manifest.txt | xargs -P $(nproc) -I{} bash -c 'base="$1"; f="ak_src/${base}.c"; if grep -qE "__atomic_|cmpxchg|xchg|mfence|sfence|lfence|_mm_pause|sched_yield|WaitForSingleObject|WaitForMultipleObjects|SetEvent|ResetEvent|ReleaseSemaphore|CriticalSection|SRWLock|ConditionVariable|Interlocked|CreateThread|_beginthreadex|SwitchToThread|Sleep[(]" "$f"; then tso="-DRT_WRITE_TSO"; else tso="-DRT_TSO=0"; fi; "$CC" -O3 -fvectorize -fslp-vectorize -flto=thin -march=armv8.4-a+lse+rcpc+dotprod+fp16 -mtune=cortex-a720 -fprofile-instr-use=/tmp/ak.profdata -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -fPIC -c -DHOST_SDL3 -D__ANDROID__ -DRT_RELAX_FP $tso -fno-trapping-math -fno-math-errno -ffp-contract=fast -fno-strict-aliasing -fwrapv -Wno-everything -Iwin64/runtime -I. -Iak_src "ak_src/${base}.c" -o "build_ak/${base}.o"' _ {}
+          for base in $(cat ak_src/patched_manifest.txt); do
+            if [ ! -s "build_ak/${base}.o" ] || [ "build_ak/${base}.o" -ot /tmp/ak_patch_gate_ts ]; then
+              echo "❌ FATAL GATE: ${base}.o was NOT freshly compiled!"
+              exit 1
+            fi
+            echo "✅ VERIFIED FRESH OBJECT: build_ak/${base}.o"
+          done
+          python3 -c 'p="ak_src/code_0166.c"; s=open(p).read(); t="void F_140e1c290(CPU *c) {"; assert t in s; open(p,"w").write(s.replace(t, t+" if(c->rcx<0x10000||c->rdx<0x10000){c->rsp+=8;return;}", 1))'
+          "$CC" -O3 -fvectorize -fslp-vectorize -flto=thin -march=armv8.4-a+lse+rcpc+dotprod+fp16 -mtune=cortex-a720 -fprofile-instr-use=/tmp/ak.profdata -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -fPIC -c -DHOST_SDL3 -D__ANDROID__ -DRT_RELAX_FP -DRT_WRITE_TSO -fno-trapping-math -fno-math-errno -ffp-contract=fast -fno-strict-aliasing -fwrapv -Wno-everything -Iwin64/runtime -I. -Iak_src ak_src/code_0166.c -o build_ak/code_0166.o
+          "$CC" -O3 -fvectorize -fslp-vectorize -flto=thin -march=armv8.4-a+lse+rcpc+dotprod+fp16 -mtune=cortex-a720 -fprofile-instr-use=/tmp/ak.profdata -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -fPIC -c -DHOST_SDL3 -D__ANDROID__ -DRT_RELAX_FP -DRT_WRITE_TSO -fno-trapping-math -fno-math-errno -ffp-contract=fast -fno-strict-aliasing -fwrapv -Wno-everything -Iwin64/runtime -I. -Iak_src ak_src/code_0200.c -o build_ak/code_0200.o
+          for fn in 14108d7a0 140df71f0 14000a4e0 14108e3c0; do
+            F=$(grep -rl "^void F_${fn}(CPU" ak_src/*.c | head -1)
+            if [ -n "$F" ]; then
+              if [ "$fn" = "14108d7a0" ]; then
+                sed -i '0,/c->fn = 0x14108d7a0ull;/s//c->fn = 0x14108d7a0ull; { extern void rt_ensure_d3d_device(CPU *, uint64_t); rt_ensure_d3d_device(c, c->rcx); }/' "$F"
+              elif [ "$fn" = "140df71f0" ]; then
+                sed -i '0,/c->fn = 0x140df71f0ull;/s//c->fn = 0x140df71f0ull; { extern int rt_suspend_bypass(CPU *); if (rt_suspend_bypass(c)) return; }/' "$F"
+              else
+                sed -i "0,/c->fn = 0x${fn}ull;/s//c->fn = 0x${fn}ull; { extern void rt_log(const char *, ...); extern uint32_t rt_thread_id(void); rt_log(\"[trace] F_${fn} enter tid=%u\", rt_thread_id()); }/" "$F"
+              fi
+              out="build_ak/$(basename "$F" .c).o"
+              "$CC" -O3 -fvectorize -fslp-vectorize -flto=thin -march=armv8.4-a+lse+rcpc+dotprod+fp16 -mtune=cortex-a720 -fprofile-instr-use=/tmp/ak.profdata -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -fPIC -c -DHOST_SDL3 -D__ANDROID__ -DRT_RELAX_FP -DRT_WRITE_TSO -fno-trapping-math -fno-math-errno -ffp-contract=fast -fno-strict-aliasing -fwrapv -Wno-everything -Iwin64/runtime -I. -Iak_src "$F" -o "$out"
+              echo "✅ Hot-patched $F ($fn)"
+            fi
+          done
+          echo "✅ Hot-patched all guard + trace objects"
+
+
+          python3 - << 'PYEOF'
+          p = "ak_src/code_0199.c"
+          s = open(p).read()
+          old = "void F_14108f090(CPU *c) {"
+          new = "void F_14108f090(CPU *c) { if (!c->r8) { c->rsp += 8; return; }"
+          assert old in s, "F_14108f090 not found"
+          s = s.replace(old, new, 1)
+          old2 = "void F_14108ef20(CPU *c) {"
+          new2 = "void F_14108ef20(CPU *c) { if (!c->r8) { wr64(c->rdx, 0); c->rax = c->rdx; c->rsp += 8; return; }"
+          if old2 in s: s = s.replace(old2, new2, 1)
+          open(p, "w").write(s)
+          print("✅ Guarded F_14108f090 against NULL ViewportRHI")
+          PYEOF
+          "$CC" -O3 -fvectorize -fslp-vectorize -flto=thin -march=armv8.4-a+lse+rcpc+dotprod+fp16 -mtune=cortex-a720 -fprofile-instr-use=/tmp/ak.profdata -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -fPIC -c -DHOST_SDL3 -D__ANDROID__ -DRT_RELAX_FP -DRT_WRITE_TSO -fno-trapping-math -fno-math-errno -ffp-contract=fast -fno-strict-aliasing -fwrapv -Wno-everything -Iwin64/runtime -I. -Iak_src ak_src/code_0199.c -o build_ak/code_0199.o
+          python3 - << 'PYEOF2'
+          p = "ak_src/code_0149.c"
+          s = open(p).read()
+          old = "void F_140c20450(CPU *c) {"
+          new = "void F_140c20450(CPU *c) { extern void rt_log(const char *, ...); rt_log(\"[trace] UpdateViewportRHI bDest=%u %ux%u\", (unsigned)c->rdx, (unsigned)c->r8, (unsigned)c->r9); { extern char *getenv(const char *); extern int atoi(const char *); const char *ew = getenv(\"ARKHAM_RES_W\"), *eh = getenv(\"ARKHAM_RES_H\"); int vw = ew ? atoi(ew) : 0, vh = eh ? atoi(eh) : 0; if (vw >= 160 && vh >= 120) { c->rdx = 0; c->r8 = (uint32_t)vw; c->r9 = (uint32_t)vh; } else if ((uint32_t)c->r8 == 0 || (uint32_t)c->r9 == 0) { c->rdx = 0; c->r8 = 1360; c->r9 = 612; } }"
+          assert old in s, "F_140c20450 not found"
+          s = s.replace(old, new, 1)
+          open(p, "w").write(s)
+          print("✅ Patched F_140c20450 in code_0149.c")
+          PYEOF2
+          "$CC" -O3 -fvectorize -fslp-vectorize -flto=thin -march=armv8.4-a+lse+rcpc+dotprod+fp16 -mtune=cortex-a720 -fprofile-instr-use=/tmp/ak.profdata -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -fPIC -c -DHOST_SDL3 -D__ANDROID__ -DRT_RELAX_FP -DRT_WRITE_TSO -fno-trapping-math -fno-math-errno -ffp-contract=fast -fno-strict-aliasing -fwrapv -Wno-everything -Iwin64/runtime -I. -Iak_src ak_src/code_0149.c -o build_ak/code_0149.o
+          python3 - << 'PYEOF3'
+          p = "ak_src/code_0000.c"
+          s = open(p).read()
+          old = "void F_140005080(CPU *c) {"
+          new = "void F_140005080(CPU *c) { c->rsp += 8; return;"
+          assert old in s, "F_140005080 not found"
+          s = s.replace(old, new, 1)
+          open(p, "w").write(s)
+          assert "if (zf) goto L_1400052d2;" in s, "F_140005150 branch not found"
+          s = s.replace("if (zf) goto L_1400052d2;", "goto L_1400052d2;", 1)
+          open(p, "w").write(s)
+          print("✅ Stubbed F_140005080 & F_140005150 (GameWorks PSM) in code_0000.c")
+          PYEOF3
+          "$CC" -O3 -fvectorize -fslp-vectorize -flto=thin -march=armv8.4-a+lse+rcpc+dotprod+fp16 -mtune=cortex-a720 -fprofile-instr-use=/tmp/ak.profdata -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -fPIC -c -DHOST_SDL3 -D__ANDROID__ -DRT_RELAX_FP -DRT_WRITE_TSO -fno-trapping-math -fno-math-errno -ffp-contract=fast -fno-strict-aliasing -fwrapv -Wno-everything -Iwin64/runtime -I. -Iak_src ak_src/code_0000.c -o build_ak/code_0000.o
+
+      - name: Cache Compiled PhysX/APEX Objects
+        id: cache-physx
+        uses: actions/cache@v4
+        with:
+          path: build_physx
+          key: physx-apex-obj-arm64-o3-w5-neon-v1-v18-mirage-scratch
+
+      - name: Download & Compile PhysX/APEX DLLs (cached after first run)
+        if: steps.cache-physx.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.PRIV_TOKEN }}
+        run: |
+          mkdir -p physx_src build_physx
+          gh release download src-batmanak-v1 -R manuel09-hash/ArkhamKnightRecompAndroid -p physx_apex_gen.tar.gz -D /tmp
+          tar -xzf /tmp/physx_apex_gen.tar.gz -C physx_src
+          rm -f /tmp/physx_apex_gen.tar.gz
+          NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          CC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang"
+          export CC
+          find physx_src -name "*.c" | sort | xargs -P $(nproc) -I{} sh -c 'f="$1"; d="$(dirname "$f")"; mod="$(basename "$d")"; out="build_physx/${mod}_$(basename "$f" .c).o"; "$CC" -O3 -fvectorize -fslp-vectorize -march=armv8.4-a+lse+rcpc+dotprod+fp16 -mtune=cortex-a720 -fPIC -c -DHOST_SDL3 -D__ANDROID__ -DRT_RELAX_FP -DRT_WRITE_TSO -fno-trapping-math -fno-math-errno -ffp-contract=fast -fno-strict-aliasing -fwrapv -Wno-everything -Iwin64/runtime -I. -I"$d" "$f" -o "$out"' _ {}
+          echo "=== PHYSX/APEX COMPILE: $(ls build_physx/*.o | wc -l) objects ==="
+
+      - name: Download DXVK-Native Headers & Generate Thunks
+        env:
+          GH_TOKEN: ${{ secrets.PRIV_TOKEN }}
+        run: |
+          mkdir -p /tmp/dxvk
+          mkdir -p /tmp/dxvk && gh release download latest-build -R manuel09-hash/ArkhamKnightRecompAndroid -p 'dxvk-android-arm64.tar.gz' -D /tmp --clobber && tar -xzf /tmp/dxvk-android-arm64.tar.gz -C /tmp/dxvk
+          python3 win64/tools/gen_d3d11.py /tmp/dxvk/include/native/directx /tmp/dxvk/include/d3d11_thunks.h
+          ls -lh /tmp/dxvk/include/d3d11_thunks.h
+          python3 -c 'p="/tmp/dxvk/include/d3d11_thunks.h"; s=open(p).read(); old="static void T_ID3D11Device_CreateTexture2D("; assert old in s; s=s.replace(old, "static void T_ID3D11Device_CreateTexture2D(CPU *c, uint64_t target);static void T_ID3D11Device_CreateTexture2D_raw(", 1); open(p,"w").write(s)'
+
+      - name: Compile Runtime + SDL3 Host
+        run: |
+          NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          CC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang"
+          mkdir -p build_rt
+          for f in win64/runtime/*.c host/sdl3/*.c game.c android_glue.c; do
+            out="build_rt/$(echo "$f" | tr '/' '_').o"
+            "$CC" -O3 -fvectorize -fslp-vectorize -flto=thin -march=armv8.4-a+lse+rcpc+dotprod+fp16 -mtune=cortex-a720 -fprofile-instr-use=/tmp/ak.profdata -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -fno-semantic-interposition -fPIC -c -DHOST_SDL3 -D__ANDROID__ -Iwin64/runtime -I. -I/tmp/Vulkan-Headers/include -I/tmp/SDL/include -I/tmp/dxvk/include -I/tmp/dxvk/include/native/directx -I/tmp/dxvk/include/native/windows "$f" -o "$out"
+          done
+          echo "Runtime compiled: $(ls build_rt/*.o | wc -l) objects"
+
+      - name: Setup 20GB Swapfile for ThinLTO
+        run: |
+          SWP=/mnt/ak_swapfile
+          sudo fallocate -l 20G $SWP || (SWP=/swapfile_ak && sudo fallocate -l 20G $SWP)
+          sudo chmod 600 $SWP && sudo mkswap $SWP && sudo swapon $SWP
+          free -h
+
+      - name: Link libarkham_knight.so
+        run: |
+          NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          CC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang"
+          mkdir -p thinlto_cache
+          "$CC" -shared -flto=thin -fuse-ld=lld -Wl,--version-script=android/ak_exports.ver -Wl,--undefined-version -Wl,-Bsymbolic -Wl,--thinlto-jobs=4 -Wl,--thinlto-cache-dir=thinlto_cache -Wl,--no-undefined -Wl,--error-limit=0 build_rt/*.o build_ak/*.o build_physx/*.o -L/tmp/SDL/build-android -lSDL3 -llog -landroid -lm -ldl -lz -o libarkham_knight.so
+          ls -lh libarkham_knight.so
+
+      - name: Upload ARM64 Shared Libraries to Release
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.PRIV_TOKEN }}
+        run: |
+          gh release view latest-build -R manuel09-hash/ArkhamKnightRecompAndroid >/dev/null 2>&1 || gh release create latest-build -R manuel09-hash/ArkhamKnightRecompAndroid --title 'Latest Build' --notes 'Rolling automated build'
+          gh release upload latest-build -R manuel09-hash/ArkhamKnightRecompAndroid libarkham_knight.so /tmp/SDL/build-android/libSDL3.so --clobber
+
+      - name: Upload libarkham_knight.so Artifact
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: libarkham-knight-v17-arm64
+          path: |
+            libarkham_knight.so
+            /tmp/SDL/build-android/libSDL3.so
