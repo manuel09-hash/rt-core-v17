@@ -974,6 +974,27 @@ static void crash(int sig, siginfo_t *info, void *context_arg) {
     uint64_t pc = (uint64_t)context->uc_mcontext.pc;
     uint64_t lr = (uint64_t)context->uc_mcontext.regs[30];
 #endif
+#ifndef __APPLE__
+    if (sig == SIGSEGV && info && info->si_addr) {
+        Dl_info dpc, dlr;
+        if (dladdr((void *)pc, &dpc) && dpc.dli_fname && strstr(dpc.dli_fname, "libc.so") &&
+            dladdr((void *)lr, &dlr) && dlr.dli_fname && strstr(dlr.dli_fname, "libdxvk_d3d11.so")) {
+            uint64_t x0 = (uint64_t)context->uc_mcontext.regs[0];
+            uint64_t x1 = (uint64_t)context->uc_mcontext.regs <inline-citation-chip>1</inline-citation-chip>;
+            uint64_t x2 = (uint64_t)context->uc_mcontext.regs[2];
+            uint64_t fa = (uint64_t)(uintptr_t)info->si_addr;
+            if (x0 && x1 && x2 > 0 && x2 <= 0x10000ull && fa >= x1 && fa < x1 + x2) {
+                uint64_t valid = fa - x1;
+                uint8_t *dst = (uint8_t *)(uintptr_t)x0;
+                const uint8_t *src = (const uint8_t *)(uintptr_t)x1;
+                for (uint64_t i = 0; i < valid; i++) dst[i] = src[i];
+                for (uint64_t i = valid; i < x2; i++) dst[i] = 0;
+                context->uc_mcontext.pc = lr;
+                return;
+            }
+        }
+    }
+#endif
     Dl_info symbol;
     if (dladdr((void *)pc, &symbol) && symbol.dli_sname)
         rt_log("[rt] native pc in %s+0x%llx\n", symbol.dli_sname,
@@ -1013,7 +1034,7 @@ void rt_init(void) {
     struct sigaction action;
     memset(&action, 0, sizeof action);
     action.sa_sigaction = crash;
-    action.sa_flags = SA_SIGINFO | SA_RESETHAND | SA_ONSTACK;
+    action.sa_flags = SA_SIGINFO | SA_ONSTACK;
     sigaction(SIGSEGV, &action, NULL);
     sigaction(SIGBUS, &action, NULL);
     sigaction(SIGILL, &action, NULL);
