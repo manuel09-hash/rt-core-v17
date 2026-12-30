@@ -10,11 +10,13 @@ typedef struct { uint64_t hash; const uint8_t *dxbc; uint32_t dxbc_len; uint8_t 
 static Job *g_jobs = NULL;
 static uint32_t g_total = 0;
 static atomic_uint g_next = 0, g_ok = 0, g_fail = 0;
-static struct vkd3d_shader_resource_binding g_bind[448];
-static struct vkd3d_shader_uav_counter_binding g_uav_ctr[16];
+static struct vkd3d_shader_resource_binding *g_bind = NULL;
+static struct vkd3d_shader_uav_counter_binding *g_uav_ctr = NULL;
 static uint32_t g_nbind = 0;
 
 static void init_layout(void) {
+    g_bind = calloc(448, sizeof(*g_bind));
+    g_uav_ctr = calloc(16, sizeof(*g_uav_ctr));
     uint32_t n = 0;
     for (uint32_t i = 0; i < 16; i++) {
         g_bind[n].type = VKD3D_SHADER_DESCRIPTOR_TYPE_CBV;
@@ -80,7 +82,7 @@ static void *worker(void *arg) {
     for (;;) {
         uint32_t idx = atomic_fetch_add(&g_next, 1);
         if (idx >= g_total) break;
-        Job *jb = &g_jobs[idx];
+        Job *jb = g_jobs + idx;
         struct vkd3d_shader_compile_info ci;
         memset(&ci, 0, sizeof(ci));
         ci.type = VKD3D_SHADER_STRUCTURE_TYPE_COMPILE_INFO;
@@ -101,7 +103,7 @@ static void *worker(void *arg) {
             atomic_fetch_add(&g_ok, 1);
         } else {
             uint32_t fc = atomic_fetch_add(&g_fail, 1);
-            if (fc < 5 && msgs) fprintf(stderr, "WARN shader %u: %s", idx, msgs);
+            if (fc < 5 && msgs) fprintf(stderr, "WARN shader %u: %s\n", idx, msgs);
         }
         if (msgs) vkd3d_shader_free_messages(msgs);
     }
@@ -110,7 +112,7 @@ static void *worker(void *arg) {
 
 int main(int argc, char **argv) {
     if (argc < 3) return 1;
-    FILE *f = fopen(argv <inline-citation-chip>1</inline-citation-chip>, "rb");
+    FILE *f = fopen(*(argv + 1), "rb");
     if (!f) return 2;
     fseek(f, 0, SEEK_END); size_t fsz = (size_t)ftell(f); fseek(f, 0, SEEK_SET);
     uint8_t *buf = (uint8_t *)malloc(fsz);
@@ -128,13 +130,13 @@ int main(int argc, char **argv) {
         pos += g_jobs[i].dxbc_len;
     }
     init_layout();
-    pthread_t th[8];
-    for (int t = 0; t < 8; t++) pthread_create(&th[t], NULL, worker, NULL);
-    for (int t = 0; t < 8; t++) pthread_join(th[t], NULL);
+    pthread_t *th = calloc(8, sizeof(pthread_t));
+    for (int t = 0; t < 8; t++) pthread_create(th + t, NULL, worker, NULL);
+    for (int t = 0; t < 8; t++) pthread_join(*(th + t), NULL);
     uint32_t ok_cnt = 0;
     for (uint32_t i = 0; i < cnt; i++) if (g_jobs[i].spv) ok_cnt++;
-    printf("BAKED OK=%u FAIL=%u TOTAL=%u", ok_cnt, (uint32_t)g_fail, cnt);
-    FILE *o = fopen(argv[2], "wb");
+    printf("BAKED OK=%u FAIL=%u TOTAL=%u\n", ok_cnt, (uint32_t)g_fail, cnt);
+    FILE *o = fopen(*(argv + 2), "wb");
     uint32_t ver = 1, rsv = 0;
     fwrite("AKSV", 1, 4, o);
     fwrite(&ver, 4, 1, o); fwrite(&ok_cnt, 4, 1, o); fwrite(&rsv, 4, 1, o);
