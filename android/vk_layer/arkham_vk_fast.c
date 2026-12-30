@@ -634,6 +634,7 @@ typedef void (*PFN_getMemProps2)(VkPhysicalDevice, struct VkPhysMemProps2_64*);
 static PFN_getMemProps  g_real_get_mem_props  = NULL;
 static PFN_getMemProps2 g_real_get_mem_props2 = NULL;
 
+static volatile uint64_t g_vk_live_bytes;
 static void clamp_vk_heaps(struct VkPhysMemProps64* mp, void* pNext) {
     const uint64_t maxHeap = 2560ULL << 20;
     const uint64_t maxBdg  = 1792ULL << 20;
