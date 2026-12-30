@@ -1,0 +1,26 @@
+name: Bake Native SPIR-V
+on:
+  workflow_dispatch:
+jobs:
+  bake:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install vkd3d-shader
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libvkd3d-dev pkg-config build-essential python3
+      - name: Unpack & Bake 36970 Shaders to SPIR-V
+        run: |
+          python3 -c 'import zlib; open("raw.akdx","wb").write(zlib.decompress(open("shaders/ak_unique_dxbc.pack","rb").read()))'
+          CFLAGS=$(pkg-config --cflags libvkd3d-shader 2>/dev/null || echo "-I/usr/include/vkd3d")
+          LIBS=$(pkg-config --libs libvkd3d-shader 2>/dev/null || echo "-lvkd3d-shader")
+          gcc -O3 -pthread tools/spirv_baker.c $CFLAGS $LIBS -o spirv_baker
+          mkdir -p out_spv
+          ./spirv_baker raw.akdx out_spv/ak_spirv_baked.pack
+          ls -lh out_spv/ak_spirv_baked.pack
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ak-spirv-baked
+          path: out_spv/ak_spirv_baked.pack
+          compression-level: 6
