@@ -1,6 +1,7 @@
 {
   global:
     arkham_open_vulkan;
+    vkGetInstanceProcAddr;
     ak_*;
   local:
     *;
