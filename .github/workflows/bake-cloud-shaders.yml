@@ -16,7 +16,7 @@ jobs:
           cd dxvk_host && python3 ../android/patch_shader_cache.py
       - name: Build Host DXVK & Bake All 36,970 Shaders
         run: |
-          meson setup build_host dxvk_host --buildtype=release -Denable_d3d8=false -Denable_d3d9=false -Denable_d3d10=false -Denable_d3d11=true -Denable_dxgi=true -Dnative_sdl2=enabled -Dnative_sdl3=disabled -Dnative_glfw=disabled -Dbuild_id=false
+          meson setup build_host dxvk_host --buildtype=release -Db_ndebug=true -Denable_d3d8=false -Denable_d3d9=false -Denable_d3d10=false -Denable_d3d11=true -Denable_dxgi=true -Dnative_sdl2=enabled -Dnative_sdl3=disabled -Dnative_glfw=disabled -Dbuild_id=false
           ninja -C build_host
           DXGI_SO=$(find "$PWD/build_host" -name '*dxgi*.so' | head -n 1)
           D3D11_SO=$(find "$PWD/build_host" -name '*d3d11*.so' | head -n 1)
