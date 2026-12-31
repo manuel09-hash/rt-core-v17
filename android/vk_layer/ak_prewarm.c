@@ -51,7 +51,11 @@ static int run_child_prewarm(const char *pack_path, const char *cache_dir, const
     remove("/sdcard/Download/ak_prewarm.log");
     setenv("TMPDIR", cache_dir, 1);
     setenv("XDG_CACHE_HOME", cache_dir, 1);
-    if (drv_path && *drv_path) setenv("AK_VK_DRIVER", drv_path, 1);
+    setenv("AK_MIRAGE_CACHE_DIR", cache_dir, 1);
+    if (drv_path && *drv_path) setenv("ARKHAM_VK_DRIVER_DIR", drv_path, 1);
+    setenv("ARKHAM_VK_DRIVER_NAME", "libvulkan_freedreno.so", 1);
+    setenv("ARKHAM_VK_HOOK_DIR", lib_dir, 1);
+    setenv("DXVK_WSI_DRIVER", "SDL3", 1);
     setenv("DXVK_SHADER_CACHE", "1", 1);
     setenv("DXVK_SHADER_CACHE_PATH", cache_dir, 1);
     setenv("MESA_SHADER_CACHE_DIR", cache_dir, 1);
@@ -61,7 +65,7 @@ static int run_child_prewarm(const char *pack_path, const char *cache_dir, const
     write_prog(prog_path, 0, 36970, "LOADING_TURNIP");
     PW_LOG("Start prewarm: lib_dir=%s cache=%s drv=%s", lib_dir, cache_dir, drv_path ? drv_path : "");
     char so_p[512];
-    snprintf(so_p, sizeof(so_p), "%s/libadrenotools.so", lib_dir); dlopen(so_p, RTLD_NOW | RTLD_GLOBAL);
+    snprintf(so_p, sizeof(so_p), "%s/libSDL3.so", lib_dir); dlopen(so_p, RTLD_NOW | RTLD_GLOBAL); snprintf(so_p, sizeof(so_p), "%s/libadrenotools.so", lib_dir); dlopen(so_p, RTLD_NOW | RTLD_GLOBAL);
     snprintf(so_p, sizeof(so_p), "%s/libarkham_vk.so", lib_dir); void *h_vk = dlopen(so_p, RTLD_NOW | RTLD_GLOBAL);
     PW_LOG("dlopen libarkham_vk=%p err=%s", h_vk, h_vk ? "ok" : dlerror());
     snprintf(so_p, sizeof(so_p), "%s/libdxvk_dxgi.so", lib_dir); void *h_gi = dlopen(so_p, RTLD_NOW | RTLD_GLOBAL);

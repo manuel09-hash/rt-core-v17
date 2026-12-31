@@ -1365,6 +1365,163 @@ static VkResult shim_vkQueuePresentKHR(VkQueue q, const struct VkPresentInfo* pP
     if (!g_logged_present) { g_logged_present = 1; vk_log("FIRST vkQueuePresentKHR -> %d", (int)r); }
     return r;
 }
+/* === AK_MIRAGE_184_SHMOD: Immediate VkShaderModule release after pipeline creation === */
+#include <zlib.h>
+typedef struct { uint32_t sType; uint32_t pad0; const void *pNext; uint32_t flags; uint32_t stage; uint64_t module; const char *pName; const void *pSpec; } AkVkStageCI;
+typedef struct { uint32_t sType; uint32_t pad0; const void *pNext; uint32_t flags; uint32_t pad1; size_t codeSize; const uint32_t *pCode; } AkVkRawSMCI;
+typedef struct { uint32_t raw_sz; uint32_t comp_sz; uint32_t flags; uint32_t pad; uint8_t data[]; } AkM184Mod;
+#define AK_M184_CAP 65536u
+static AkM184Mod *g_m184_tbl[AK_M184_CAP];
+static pthread_mutex_t g_m184_mtx = PTHREAD_MUTEX_INITIALIZER;
+static uint64_t g_m184_raw_bytes = 0, g_m184_comp_bytes = 0, g_m184_released = 0, g_m184_proxied = 0;
+static inline uint32_t ak_m184_hash(uint64_t h) { return (uint32_t)((h ^ (h >> 17) ^ (h >> 33)) & (AK_M184_CAP - 1u)); }
+static int ak_m184_insert(AkM184Mod *m) {
+    uint32_t idx = ak_m184_hash((uint64_t)(uintptr_t)m);
+    for (uint32_t n = 0; n < 256u; n++) {
+        uint32_t s = (idx + n) & (AK_M184_CAP - 1u);
+        AkM184Mod *cur = *(g_m184_tbl + s);
+        if (cur == NULL || cur == (AkM184Mod *)(uintptr_t)1) { *(g_m184_tbl + s) = m; return 1; }
+    }
+    return 0;
+}
+static AkM184Mod *ak_m184_find(uint64_t key) {
+    if (key < 4096ull) return NULL;
+    uint32_t idx = ak_m184_hash(key);
+    for (uint32_t n = 0; n < 256u; n++) {
+        uint32_t s = (idx + n) & (AK_M184_CAP - 1u);
+        AkM184Mod *cur = *(g_m184_tbl + s);
+        if (cur == NULL) return NULL;
+        if ((uint64_t)(uintptr_t)cur == key) return cur;
+    }
+    return NULL;
+}
+static AkM184Mod *ak_m184_remove(uint64_t key) {
+    if (key < 4096ull) return NULL;
+    uint32_t idx = ak_m184_hash(key);
+    for (uint32_t n = 0; n < 256u; n++) {
+        uint32_t s = (idx + n) & (AK_M184_CAP - 1u);
+        AkM184Mod *cur = *(g_m184_tbl + s);
+        if (cur == NULL) return NULL;
+        if ((uint64_t)(uintptr_t)cur == key) { *(g_m184_tbl + s) = (AkM184Mod *)(uintptr_t)1; return cur; }
+    }
+    return NULL;
+}
+static void ak_m184_log_stats(void) {
+    FILE *f = fopen("/sdcard/Download/ak_mirage184_shmod.log", "w");
+    if (f) {
+        fprintf(f, "[Mirage-1.8.4] proxied=%llu released_temp_modules=%llu raw_spirv=%.1fMB compressed=%.1fMB\n",
+            (unsigned long long)g_m184_proxied, (unsigned long long)g_m184_released,
+            (double)g_m184_raw_bytes / 1048576.0, (double)g_m184_comp_bytes / 1048576.0);
+        fclose(f);
+    }
+}
+static VkResult ak_m184_create_sm(VkDevice dev, const struct VkShaderModCI *pCI, const void *pAlloc, VkHandle64 *pMod) {
+    const AkVkRawSMCI *ci = (const AkVkRawSMCI *)pCI;
+    if (ci && ci->pCode && ci->codeSize >= 16 && ci->codeSize <= (8u << 20) && ci->pNext == NULL && pMod) {
+        uLongf bound = compressBound((uLong)ci->codeSize);
+        AkM184Mod *m = (AkM184Mod *)malloc(sizeof(AkM184Mod) + (size_t)bound);
+        if (m) {
+            uLongf dst_len = bound;
+            if (compress2(m->data, &dst_len, (const Bytef *)ci->pCode, (uLong)ci->codeSize, 1) == Z_OK) {
+                m->raw_sz = (uint32_t)ci->codeSize; m->comp_sz = (uint32_t)dst_len; m->flags = ci->flags; m->pad = 0;
+                AkM184Mod *shrunk = (AkM184Mod *)realloc(m, sizeof(AkM184Mod) + (size_t)dst_len);
+                if (shrunk) m = shrunk;
+                pthread_mutex_lock(&g_m184_mtx);
+                int ok = ak_m184_insert(m);
+                if (ok) { g_m184_proxied++; g_m184_raw_bytes += ci->codeSize; g_m184_comp_bytes += dst_len; }
+                pthread_mutex_unlock(&g_m184_mtx);
+                if (ok) { *pMod = (VkHandle64)(uintptr_t)m; return 0; }
+            }
+            free(m);
+        }
+    }
+    return shim_vkCreateShaderModule(dev, pCI, pAlloc, pMod);
+}
+static void ak_m184_destroy_sm(VkDevice dev, VkHandle64 mod, const void *pAlloc) {
+    pthread_mutex_lock(&g_m184_mtx);
+    AkM184Mod *m = ak_m184_remove((uint64_t)mod);
+    pthread_mutex_unlock(&g_m184_mtx);
+    if (m) { free(m); return; }
+    if (g_real_destroy_sm) g_real_destroy_sm(dev, mod, pAlloc);
+}
+static VkHandle64 ak_m184_inflate_tmp(VkDevice dev, uint64_t handle) {
+    pthread_mutex_lock(&g_m184_mtx);
+    AkM184Mod *m = ak_m184_find(handle);
+    uint32_t rsz = m ? m->raw_sz : 0, csz = m ? m->comp_sz : 0, flg = m ? m->flags : 0;
+    uint8_t *cbuf = NULL;
+    if (m && rsz > 0 && csz > 0) { cbuf = (uint8_t *)malloc(csz); if (cbuf) memcpy(cbuf, m->data, csz); }
+    pthread_mutex_unlock(&g_m184_mtx);
+    if (!cbuf) return 0;
+    uint8_t *raw = (uint8_t *)malloc(rsz);
+    VkHandle64 tmp_mod = 0;
+    if (raw) {
+        uLongf out_len = rsz;
+        if (uncompress(raw, &out_len, cbuf, csz) == Z_OK && out_len == rsz) {
+            AkVkRawSMCI ci; memset(&ci, 0, sizeof(ci));
+            ci.sType = 16u; ci.flags = flg; ci.codeSize = rsz; ci.pCode = (const uint32_t *)raw;
+            if (g_real_create_sm(dev, (const struct VkShaderModCI *)&ci, NULL, &tmp_mod) != 0) tmp_mod = 0;
+        }
+        free(raw);
+    }
+    free(cbuf);
+    return tmp_mod;
+}
+static VkResult ak_m184_gfx_pipes(VkDevice dev, VkHandle64 cache, uint32_t count, const struct VkGfxPipeCI *pCIs, const void *pAlloc, VkHandle64 *pPipes) {
+    if (!pCIs || count == 0 || !g_real_create_sm || !g_real_destroy_sm) return shim_v17_turnip_gfx_pipes(dev, cache, count, pCIs, pAlloc, pPipes);
+    struct VkGfxPipeCI *cis = (struct VkGfxPipeCI *)malloc(sizeof(struct VkGfxPipeCI) * count);
+    if (!cis) return shim_v17_turnip_gfx_pipes(dev, cache, count, pCIs, pAlloc, pPipes);
+    memcpy(cis, pCIs, sizeof(struct VkGfxPipeCI) * count);
+    AkVkStageCI **stage_bufs = (AkVkStageCI **)calloc(count, sizeof(AkVkStageCI *));
+    VkHandle64 *tmps = (VkHandle64 *)malloc(sizeof(VkHandle64) * (count * 8u + 8u));
+    uint32_t n_tmp = 0;
+    for (uint32_t i = 0; i < count; i++) {
+        uint8_t *base = (uint8_t *)(cis + i);
+        uint32_t sc = *(uint32_t *)(base + 20);
+        const AkVkStageCI *orig_st = *(const AkVkStageCI **)(base + 24);
+        if (sc > 0 && sc <= 8u && orig_st) {
+            AkVkStageCI *st = (AkVkStageCI *)malloc(sizeof(AkVkStageCI) * sc);
+            if (st) {
+                memcpy(st, orig_st, sizeof(AkVkStageCI) * sc);
+                for (uint32_t j = 0; j < sc; j++) {
+                    VkHandle64 tm = ak_m184_inflate_tmp(dev, (st + j)->module);
+                    if (tm) { (st + j)->module = (uint64_t)tm; if (tmps) *(tmps + n_tmp++) = tm; }
+                }
+                *(const AkVkStageCI **)(base + 24) = st;
+                if (stage_bufs) *(stage_bufs + i) = st;
+            }
+        }
+    }
+    VkResult res = shim_v17_turnip_gfx_pipes(dev, cache, count, cis, pAlloc, pPipes);
+    for (uint32_t k = 0; k < n_tmp; k++) g_real_destroy_sm(dev, *(tmps + k), NULL);
+    if (n_tmp > 0) {
+        pthread_mutex_lock(&g_m184_mtx);
+        g_m184_released += n_tmp;
+        if ((g_m184_released % 250u) < n_tmp) ak_m184_log_stats();
+        pthread_mutex_unlock(&g_m184_mtx);
+    }
+    if (stage_bufs) { for (uint32_t i = 0; i < count; i++) free(*(stage_bufs + i)); free(stage_bufs); }
+    free(tmps); free(cis);
+    return res;
+}
+static VkResult ak_m184_comp_pipes(VkDevice dev, VkHandle64 cache, uint32_t count, const struct VkCompPipeCI *pCIs, const void *pAlloc, VkHandle64 *pPipes) {
+    if (!pCIs || count == 0 || !g_real_create_sm || !g_real_destroy_sm) return shim_v17_turnip_comp_pipes(dev, cache, count, pCIs, pAlloc, pPipes);
+    struct VkCompPipeCI *cis = (struct VkCompPipeCI *)malloc(sizeof(struct VkCompPipeCI) * count);
+    if (!cis) return shim_v17_turnip_comp_pipes(dev, cache, count, pCIs, pAlloc, pPipes);
+    memcpy(cis, pCIs, sizeof(struct VkCompPipeCI) * count);
+    VkHandle64 *tmps = (VkHandle64 *)malloc(sizeof(VkHandle64) * (count + 4u));
+    uint32_t n_tmp = 0;
+    for (uint32_t i = 0; i < count; i++) {
+        AkVkStageCI *st = (AkVkStageCI *)((uint8_t *)(cis + i) + 24);
+        VkHandle64 tm = ak_m184_inflate_tmp(dev, st->module);
+        if (tm) { st->module = (uint64_t)tm; if (tmps) *(tmps + n_tmp++) = tm; }
+    }
+    VkResult res = shim_v17_turnip_comp_pipes(dev, cache, count, cis, pAlloc, pPipes);
+    for (uint32_t k = 0; k < n_tmp; k++) g_real_destroy_sm(dev, *(tmps + k), NULL);
+    if (n_tmp > 0) { pthread_mutex_lock(&g_m184_mtx); g_m184_released += n_tmp; pthread_mutex_unlock(&g_m184_mtx); }
+    free(tmps); free(cis);
+    return res;
+}
+
 static PFN_vkVoidFunction shim_vkGetDeviceProcAddr(VkDevice dev, const char* pName) {
     if (pName && !strcmp(pName, "vkAllocateMemory") && g_real_alloc_mem) return (PFN_vkVoidFunction)ak_mirage_vkAllocateMemory;
     if (pName && !strcmp(pName, "vkFreeMemory") && g_real_free_mem) return (PFN_vkVoidFunction)ak_mirage_vkFreeMemory;
@@ -1375,11 +1532,12 @@ static PFN_vkVoidFunction shim_vkGetDeviceProcAddr(VkDevice dev, const char* pNa
     if (pName && !strcmp(pName, "vkCreateCommandPool")) return (PFN_vkVoidFunction)ak_memgov_create_cmdpool;
     if (pName && !strcmp(pName, "vkDestroyCommandPool")) return (PFN_vkVoidFunction)ak_memgov_destroy_cmdpool;
     if (pName && g_real_create_samp && !strcmp(pName, "vkCreateSampler")) return (PFN_vkVoidFunction)shim_vkCreateSampler;
-    if (pName && g_is_turnip && !strcmp(pName, "vkCreateGraphicsPipelines")) return (PFN_vkVoidFunction)shim_v17_turnip_gfx_pipes;
-    if (pName && g_is_turnip && !strcmp(pName, "vkCreateComputePipelines")) return (PFN_vkVoidFunction)shim_v17_turnip_comp_pipes;
+    if (pName && g_is_turnip && !strcmp(pName, "vkCreateGraphicsPipelines")) return (PFN_vkVoidFunction)ak_m184_gfx_pipes;
+    if (pName && g_is_turnip && !strcmp(pName, "vkCreateComputePipelines")) return (PFN_vkVoidFunction)ak_m184_comp_pipes;
     if (pName && !strcmp(pName, "vkDestroyImage")) return (PFN_vkVoidFunction)ak_mipshield_destroy_image;
     if (pName && !strcmp(pName, "vkCreateImageView")) return (PFN_vkVoidFunction)ak_mipshield_create_view;
-    if (pName && g_is_turnip && !strcmp(pName, "vkCreateShaderModule") && g_real_create_sm) return (PFN_vkVoidFunction)shim_vkCreateShaderModule;
+    if (pName && g_is_turnip && !strcmp(pName, "vkCreateShaderModule") && g_real_create_sm) return (PFN_vkVoidFunction)ak_m184_create_sm;
+    if (pName && g_is_turnip && !strcmp(pName, "vkDestroyShaderModule") && g_real_destroy_sm) return (PFN_vkVoidFunction)ak_m184_destroy_sm;
     if (!g_real_gdpa || !pName) return NULL;
     if (!g_is_turnip) {
         if (!strcmp(pName, "vkCreateShaderModule") && g_real_create_sm) return (PFN_vkVoidFunction)shim_vkCreateShaderModule;

@@ -10,16 +10,22 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Compile libak_prewarm.so & modules
+      - name: Compile Mirage 1.8.4 + GSR2 + ZeroFG + Prewarm + Low-RAM
         run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq glslang-tools xxd >/dev/null
+          glslangValidator -V --target-env vulkan1.1 android/vk_layer/ak_sgsr2.comp -o /tmp/ak_sgsr2.spv
+          glslangValidator -V --target-env vulkan1.1 android/vk_layer/ak_zerofg.comp -o /tmp/ak_zerofg.spv
+          xxd -i /tmp/ak_sgsr2.spv | sed 's/_tmp_ak_sgsr2_spv/ak_sgsr2_spv/g' > android/vk_layer/ak_sgsr2_spv.h
+          xxd -i /tmp/ak_zerofg.spv | sed 's/_tmp_ak_zerofg_spv/ak_zerofg_spv/g' > android/vk_layer/ak_zerofg_spv.h
           CC=$(find /usr/local/lib/android/sdk/ndk -name 'aarch64-linux-android29-clang' | sort -V | tail -n 1)
-          echo Using Cloud NDK: $CC
           $CC -std=c11 -shared -fPIC -O2 -Wl,-soname,libak_memopt.so android/vk_layer/ak_mirage_memopt.c -ldl -llog -pthread -o libak_memopt.so
           $CC -std=c11 -shared -fPIC -O2 -Wl,-soname,libak_prewarm.so android/vk_layer/ak_prewarm.c -lz -ldl -llog -pthread -o libak_prewarm.so
-          ls -lh libak_memopt.so libak_prewarm.so
+          $CC -std=c11 -shared -fPIC -O2 -fvisibility=hidden -Wl,-soname,libarkham_vk.so -Iandroid/vk_layer android/vk_layer/arkham_vk_fast.c android/vk_layer/ak_sgsr2_zerofg.c -lz -ldl -llog -pthread -o libarkham_vk.so
+          ls -lh libarkham_vk.so libak_memopt.so libak_prewarm.so
       - uses: actions/upload-artifact@v4
         with:
           name: v17-mirage-modules-arm64
           path: |
+            libarkham_vk.so
             libak_memopt.so
             libak_prewarm.so

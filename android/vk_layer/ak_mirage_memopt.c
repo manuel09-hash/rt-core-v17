@@ -545,3 +545,35 @@ __attribute__((constructor)) static void ak_shield_ctor(void) {
     pthread_t th;
     if (pthread_create(&th, NULL, ak_shield_watchdog_thr, NULL) == 0) pthread_detach(th);
 }
+
+#include <dirent.h>
+#include <fcntl.h>
+#include <malloc.h>
+static void ak_purge_upk_pagecache(void) {
+    DIR *d = opendir("/proc/self/fd");
+    if (!d) return;
+    struct dirent *de;
+    char lp[64], tgt[512];
+    while ((de = readdir(d)) != NULL) {
+        int fd = atoi(de->d_name);
+        if (fd < 3) continue;
+        snprintf(lp, sizeof(lp), "/proc/self/fd/%d", fd);
+        ssize_t n = readlink(lp, tgt, sizeof(tgt) - 1);
+        if (n <= 4) continue;
+        *(tgt + n) = 0;
+        if (strstr(tgt, ".upk") || strstr(tgt, ".tfc") || strstr(tgt, ".bik") || strstr(tgt, ".pcc") || strstr(tgt, ".xxx")) {
+            posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
+        }
+    }
+    closedir(d);
+    mallopt(-100, 1);
+}
+static void *ak_upk_fadv_thr(void *arg) {
+    (void)arg;
+    for (;;) { sleep(3); ak_purge_upk_pagecache(); }
+    return NULL;
+}
+__attribute__((constructor)) static void ak_upk_fadv_ctor(void) {
+    pthread_t th;
+    if (pthread_create(&th, NULL, ak_upk_fadv_thr, NULL) == 0) pthread_detach(th);
+}

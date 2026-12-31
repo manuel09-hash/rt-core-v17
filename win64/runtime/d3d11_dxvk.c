@@ -591,6 +591,69 @@ static void bridge_adopt_by_iid(const GUID *iid, void **object);
 
 // The game called `target`, an address that is no guest function. Answers whether it was one of DXMT's.
 static void T_IDXGISwapChain_Present(CPU *c, uint64_t target);
+/* === AK_MIRAGE_DRS_GSR2_BRIDGE (AC Mirage drs_gpu_span + 4-Hook GSR2 + ZeroFG) === */
+#include <sys/mman.h>
+#include <fcntl.h>
+typedef struct {
+    uint32_t magic; int32_t drs_mode; int32_t gsr2_on; int32_t zerofg_on;
+    float drs_ratio; float jitter_x; float jitter_y; float gpu_ms;
+    uint32_t frame_no; uint32_t has_depth; uint32_t has_vel; uint32_t scene_w; uint32_t scene_h;
+} AkMirageDrsShm;
+static AkMirageDrsShm *g_ak_drs_shm = NULL;
+static volatile int g_ak_drs_mode = 0, g_ak_gsr2_on = 0, g_ak_zfg_on = 0;
+static float g_ak_drs_ratio = 1.0f, g_ak_drs_ema_ms = 16.6f;
+static int g_ak_drs_step = 0;
+static uint32_t g_ak_drs_cooldown = 0, g_ak_drs_frame = 0;
+static volatile uint32_t g_ak_vel_seen = 0;
+static const float k_drs_steps[5] = { 1.00f, 0.90f, 0.80f, 0.70f, 0.60f };
+static const float k_halton_x[8] = { 0.5000f, 0.2500f, 0.7500f, 0.1250f, 0.6250f, 0.3750f, 0.8750f, 0.0625f };
+static const float k_halton_y[8] = { 0.3333f, 0.6667f, 0.1111f, 0.4444f, 0.7778f, 0.2222f, 0.5556f, 0.8889f };
+static void ak_drs_init_shm(void) {
+    if (g_ak_drs_shm) return;
+    int fd = open("/sdcard/Download/ak_drs_live.shm", O_RDWR | O_CREAT, 0666);
+    if (fd < 0) return;
+    if (ftruncate(fd, (off_t)sizeof(AkMirageDrsShm)) == 0) {
+        void *m = mmap(NULL, sizeof(AkMirageDrsShm), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        if (m && m != MAP_FAILED) { g_ak_drs_shm = (AkMirageDrsShm *)m; g_ak_drs_shm->magic = 0x44525332u; g_ak_drs_shm->drs_ratio = 1.0f; }
+    }
+    close(fd);
+}
+static void ak_drs_poll_cfg(void) {
+    FILE *f = fopen("/sdcard/Download/ak_sgsr2_cfg.txt", "r");
+    if (!f) return;
+    char ln[64];
+    while (fgets(ln, sizeof(ln), f)) {
+        int val = 0;
+        if (sscanf(ln, "drs=%d", &val) == 1) g_ak_drs_mode = val;
+        else if (sscanf(ln, "gsr2=%d", &val) == 1) g_ak_gsr2_on = val;
+        else if (sscanf(ln, "zerofg=%d", &val) == 1) g_ak_zfg_on = val;
+    }
+    fclose(f);
+}
+static void ak_drs_tick_present(double frame_ms) {
+    ak_drs_init_shm();
+    g_ak_drs_frame++;
+    if ((g_ak_drs_frame & 15u) == 1u) ak_drs_poll_cfg();
+    if (frame_ms > 1.0 && frame_ms < 250.0) g_ak_drs_ema_ms = g_ak_drs_ema_ms * 0.85f + (float)frame_ms * 0.15f;
+    int mode = g_ak_drs_mode;
+    if (mode == 0) { g_ak_drs_step = 0; g_ak_drs_ratio = 1.0f; }
+    else if (mode == 1) {
+        if (g_ak_drs_cooldown > 0) g_ak_drs_cooldown--;
+        else if (g_ak_drs_ema_ms > 35.0f && g_ak_drs_step < 4) { g_ak_drs_step++; g_ak_drs_cooldown = 45; }
+        else if (g_ak_drs_ema_ms < 26.5f && g_ak_drs_step > 0) { g_ak_drs_step--; g_ak_drs_cooldown = 60; }
+        g_ak_drs_ratio = *(k_drs_steps + g_ak_drs_step);
+    } else if (mode >= 50 && mode <= 100) g_ak_drs_ratio = (float)mode * 0.01f;
+    if (g_ak_drs_shm) {
+        uint32_t ph = g_ak_drs_frame & 7u;
+        g_ak_drs_shm->drs_mode = mode; g_ak_drs_shm->gsr2_on = g_ak_gsr2_on; g_ak_drs_shm->zerofg_on = g_ak_zfg_on;
+        g_ak_drs_shm->drs_ratio = g_ak_drs_ratio;
+        g_ak_drs_shm->jitter_x = (*(k_halton_x + ph) - 0.5f) * (g_ak_gsr2_on ? 1.0f : 0.0f);
+        g_ak_drs_shm->jitter_y = (*(k_halton_y + ph) - 0.5f) * (g_ak_gsr2_on ? 1.0f : 0.0f);
+        g_ak_drs_shm->gpu_ms = g_ak_drs_ema_ms; g_ak_drs_shm->frame_no = g_ak_drs_frame;
+        g_ak_drs_shm->has_depth = (g_ak_v17_main_dsv != NULL) ? 1u : 0u; g_ak_drs_shm->has_vel = g_ak_vel_seen;
+    }
+}
+
 
 
 
@@ -963,7 +1026,7 @@ static int call_known_function(CPU *c, uint64_t target) {
         g_ak_frame_draws = 0; g_ak_in_shadow_pass = 0; g_ak_seen_color_pass = 0; __atomic_store_n(&g_ak_render_tid, (int32_t)syscall(__NR_gettid), __ATOMIC_RELAXED); g_ak_in_occ_bracket = 0; ak_v17_adpf_tick(); { static uint32_t _ep = 0; if ((++_ep & 15u) == 1u) ak_engine_poll_cfg(); }
         __atomic_fetch_add(&ak_prof_present_t, _now - _t0_p, __ATOMIC_RELAXED);
         { AkCtxCache *_icc = ak_get_cache_c(c, NULL); AK_CLR_EXT_CACHE(_icc); } ak_inval_cache_c(c, NULL);
-        __atomic_fetch_add(&g_arkham_present_frames, 1, __ATOMIC_RELAXED);
+        { static uint64_t _ak_drs_prev_t = 0; uint64_t _dt = (_ak_drs_prev_t && _now > _ak_drs_prev_t) ? (_now - _ak_drs_prev_t) : 0; _ak_drs_prev_t = _now; ak_drs_tick_present((double)_dt * 1000.0 / (double)ak_rd_frq()); } __atomic_fetch_add(&g_arkham_present_frames, 1, __ATOMIC_RELAXED);
         if (++ak_prof_frames >= 60) {
             if (ak_prof_last_t) {
                 double to_ms = 1000.0 / (double)ak_rd_frq();
@@ -1285,6 +1348,12 @@ static void T_ID3D11Device_CreateTexture2D(CPU *c, uint64_t target) {
             rt_log("[d3d11] CreateTexture2D fix: Count=1 Quality=%u -> 0 (fmt=%u %ux%u)",
                    desc.SampleDesc.Quality, desc.Format, desc.Width, desc.Height);
             desc.SampleDesc.Quality = 0;
+        }
+        if ((desc.BindFlags & 0x20u) && desc.Width >= 640u && (desc.Format == 34u || desc.Format == 35u || desc.Format == 37u)) g_ak_vel_seen = 1u;
+        if (g_ak_drs_mode > 0 && g_ak_drs_ratio < 0.99f && desc.ArraySize == 1u && desc.MipLevels == 1u && desc.Usage == 0u && (desc.BindFlags & 0x60u) && desc.Width >= 960u && desc.Height >= 540u) {
+            uint32_t nw = ((uint32_t)((float)desc.Width * g_ak_drs_ratio)) & ~15u;
+            uint32_t nh = ((uint32_t)((float)desc.Height * g_ak_drs_ratio)) & ~15u;
+            if (nw >= 512u && nh >= 288u) { desc.Width = nw; desc.Height = nh; if (g_ak_drs_shm) { g_ak_drs_shm->scene_w = nw; g_ak_drs_shm->scene_h = nh; } }
         }
         c->rdx = (uint64_t)(uintptr_t)&desc;
     }
