@@ -36,7 +36,7 @@ jobs:
           ninja -C adrenotools_build
           mkdir -p out/lib
           find adrenotools_build -name "*.so" -exec cp -vt out/lib/ {} +
-          "$TOOLCHAIN/aarch64-linux-android29-clang++" -O2 -fPIC -shared -std=c++17 android/arkham_vk.cpp -Idxvk/include/vulkan/include -Ilibadrenotools/include -Lout/lib -ladrenotools -lz -llog -ldl -static-libstdc++ -o out/lib/libarkham_vk.so
+          "$TOOLCHAIN/aarch64-linux-android29-clang++" -O2 -fPIC -shared -std=c++17 android/arkham_vk.cpp -Idxvk/include/vulkan/include -Ilibadrenotools/include -Lout/lib -ladrenotools -llog -ldl -static-libstdc++ -o out/lib/libarkham_vk.so
           ls -lh out/lib/
 
       - name: Build REAL ZeroFGLabs/ZeroFG v1.3.0 (libzerofg.a)
@@ -54,6 +54,8 @@ jobs:
         run: |
           cd dxvk
           sed -i 's/libSDL3.so.0/libSDL3.so/g' src/wsi/sdl3/wsi_platform_sdl3.cpp
+          python3 ../android/patch_shader_cache.py
+          cp -a . ../dxvk_host
           python3 ../android/patch_dxvk.py
           python3 ../android/patch_dxvk_postfx.py
           grep -n "arkham_load_vulkan" src/vulkan/vulkan_loader.cpp
@@ -118,8 +120,28 @@ jobs:
           gh release view latest-build >/dev/null 2>&1 || gh release create latest-build --title 'Latest Build' --notes 'Rolling automated build'
           gh release upload latest-build dxvk-android-arm64.tar.gz --clobber
 
+      - name: Bake All 36,970 Shaders in Cloud via DXVK Host (BatmanAK.dxvk.bin + .lut)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb mesa-vulkan-drivers libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev zlib1g-dev
+          cmake -S SDL3 -B sdl3_host -GNinja -DCMAKE_BUILD_TYPE=Release -DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_TEST_LIBRARY=OFF -DSDL_EXAMPLES=OFF -DSDL_X11=ON -DSDL_VULKAN=ON
+          ninja -C sdl3_host
+          mkdir -p /tmp/host_pc
+          printf 'prefix=%s\nincludedir=${prefix}/include\nlibdir=%s\nName: sdl3\nDescription: SDL3\nVersion: 3.5.0\nLibs: -L${libdir} -lSDL3\nCflags: -I${includedir}\n' "$PWD/SDL3" "$PWD/sdl3_host" > /tmp/host_pc/sdl3.pc
+          PKG_CONFIG_PATH=/tmp/host_pc meson setup build_host dxvk_host --buildtype=release -Denable_d3d8=false -Denable_d3d9=false -Denable_d3d10=false -Denable_d3d11=true -Denable_dxgi=true -Dnative_sdl3=enabled -Dnative_sdl2=disabled -Dnative_glfw=disabled -Dbuild_id=false
+          ninja -C build_host src/dxgi/libdxvk_dxgi.so src/d3d11/libdxvk_d3d11.so
+          g++ -O3 -std=c++17 android/cloud_baker.cpp -lz -ldl -lpthread -o /tmp/cloud_baker
+          mkdir -p out/cloud_cache
+          LVP_ICD=$(ls /usr/share/vulkan/icd.d/*lvp*.json | head -n 1)
+          VK_ICD_FILENAMES="$LVP_ICD" DXVK_LOG_LEVEL=info DXVK_SHADER_CACHE=1 DXVK_SHADER_CACHE_PATH="$PWD/out/cloud_cache" DXVK_CONFIG="d3d11.enableShaderCache=True" LD_LIBRARY_PATH="$PWD/sdl3_host:$PWD/build_host/src/dxgi:$PWD/build_host/src/d3d11" xvfb-run -a /tmp/cloud_baker shaders/ak_unique_dxbc.pack "$PWD/build_host/src/dxgi/libdxvk_dxgi.so" "$PWD/build_host/src/d3d11/libdxvk_d3d11.so"
+          ls -lh out/cloud_cache/
       - name: Upload V19 DXVK & ArkhamVK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: dxvk-v19-arm64
           path: out/lib/*.so
+      - name: Upload Cloud-Baked DXVK Shader Pack
+        uses: actions/upload-artifact@v4
+        with:
+          name: dxvk-cloud-cache-v19
+          path: out/cloud_cache/*
