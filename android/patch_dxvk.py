@@ -117,3 +117,15 @@ if __import__('os').path.isfile(sc_p):
     sc = sc.replace('std::string exePath = env::getExePath();', 'std::string exePath = "/arkham/BatmanAK.exe";', 1)
     open(sc_p, 'w').write(sc)
 print('Patched DXVK StlFile m_flags + Android DxvkShaderCache!')
+
+uf_p = 'src/util/util_file.cpp'
+if __import__('os').path.isfile(uf_p):
+    uf = open(uf_p).read()
+    uf = uf.replace('StlFile(const std::string& path, FileFlags flags) {', 'StlFile(const std::string& path, FileFlags flags) : m_flags(flags) {', 1)
+    open(uf_p, 'w').write(uf)
+sc_p = 'src/dxvk/dxvk_shader_cache.cpp'
+if __import__('os').path.isfile(sc_p):
+    sc = open(sc_p).read()
+    sc = sc.replace('std::string exePath = env::getExePath();', 'std::string exePath = ' + chr(34) + '/arkham/BatmanAK.exe' + chr(34) + ';', 1)
+    open(sc_p, 'w').write(sc)
+print('OK Patched DXVK StlFile m_flags + Android DxvkShaderCache!')
