@@ -10,23 +10,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Compile GLSL 450 Shaders (SGSR 2.0 + ZeroFG) & Cloud NDK libarkham_vk.so
+      - name: Compile libak_prewarm.so & modules
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq glslang-tools
-          glslangValidator -V --vn ak_sgsr2_comp_spv android/vk_layer/ak_sgsr2.comp -o android/vk_layer/ak_sgsr2_spv.h
-          glslangValidator -V --vn ak_zerofg_comp_spv android/vk_layer/ak_zerofg.comp -o android/vk_layer/ak_zerofg_spv.h
           CC=$(find /usr/local/lib/android/sdk/ndk -name 'aarch64-linux-android29-clang' | sort -V | tail -n 1)
           echo Using Cloud NDK: $CC
-          $CC -shared -fPIC -O2 -Wl,-soname,libadrenotools.so android/vk_layer/_at_stub.c -o libadrenotools.so
-          $CC -std=c11 -shared -fPIC -O2 -Wl,-soname,libarkham_vk.so -iquote android/vk_layer android/vk_layer/arkham_vk_fast.c android/vk_layer/ak_sv_postfx.c android/vk_layer/ak_sgsr2_zerofg.c -L. -ladrenotools -ldl -llog -pthread -o libarkham_vk.so
-          $CC -std=c11 -shared -fPIC -O2 -Wl,-soname,libak_memopt.so
-            libak_prewarm.so android/vk_layer/ak_mirage_memopt.c -ldl -llog -pthread -o libak_memopt.so
+          $CC -std=c11 -shared -fPIC -O2 -Wl,-soname,libak_memopt.so android/vk_layer/ak_mirage_memopt.c -ldl -llog -pthread -o libak_memopt.so
           $CC -std=c11 -shared -fPIC -O2 -Wl,-soname,libak_prewarm.so android/vk_layer/ak_prewarm.c -lz -ldl -llog -pthread -o libak_prewarm.so
-          ls -lh libarkham_vk.so libak_memopt.so libak_prewarm.so
+          ls -lh libak_memopt.so libak_prewarm.so
       - uses: actions/upload-artifact@v4
         with:
           name: v17-mirage-modules-arm64
           path: |
-            libarkham_vk.so
             libak_memopt.so
             libak_prewarm.so
