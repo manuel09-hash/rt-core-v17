@@ -1,0 +1,7 @@
+{
+  global:
+    arkham_open_vulkan;
+    ak_*;
+  local:
+    *;
+};
