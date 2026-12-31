@@ -4,6 +4,63 @@
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <signal.h>
+#include <ucontext.h>
+#include <dlfcn.h>
+#include <stdatomic.h>
+static struct sigaction g_ak_prev_segv;
+static _Atomic int g_ak_oob_cnt = 0;
+static void ak_dxvk_mmu_shield(int sig, siginfo_t *si, void *uctx) {
+    if (sig == SIGSEGV && si && uctx) {
+        ucontext_t *uc = (ucontext_t *)uctx;
+        uint64_t pc = (uint64_t)uc->uc_mcontext.pc;
+        uint64_t *regs = (uint64_t *)uc->uc_mcontext.regs;
+        uint64_t dst = *(regs + 0);
+        uint64_t src = *(regs + 1);
+        uint64_t len = *(regs + 2);
+        uint64_t lr  = *(regs + 30);
+        uint64_t addr = (uint64_t)(uintptr_t)si->si_addr;
+        Dl_info di_pc, di_lr;
+        int is_libc = (dladdr((void *)(uintptr_t)pc, &di_pc) && di_pc.dli_fname && strstr(di_pc.dli_fname, "libc.so"));
+        int is_dxvk = (dladdr((void *)(uintptr_t)lr, &di_lr) && di_lr.dli_fname && strstr(di_lr.dli_fname, "libdxvk_d3d11.so"));
+        if (is_libc && is_dxvk && dst > 0x10000ull && len > 0 && len <= 65536ull) {
+            uint64_t valid = 0;
+            if (addr > src && addr < src + len) valid = addr - src;
+            uint8_t *d = (uint8_t *)(uintptr_t)dst;
+            const uint8_t *s = (const uint8_t *)(uintptr_t)src;
+            for (uint64_t i = 0; i < valid; i++) *(d + i) = *(s + i);
+            for (uint64_t i = valid; i < len; i++) *(d + i) = 0;
+            int n = atomic_fetch_add(&g_ak_oob_cnt, 1) + 1;
+            if (n <= 16) {
+                FILE *lf = fopen("/sdcard/Download/ak_oob_rescued.log", "a");
+                if (lf) { fprintf(lf, "[DXVK-MMU-SHIELD] Rescued V16 OOB memcpy #%d addr=0x%llx (valid=%llu rem=%llu zero-filled)", n, (unsigned long long)addr, (unsigned long long)valid, (unsigned long long)(len - valid)); fclose(lf); }
+            }
+            *(regs + 0) = dst;
+            uc->uc_mcontext.pc = lr;
+            return;
+        }
+    }
+    if (g_ak_prev_segv.sa_flags & SA_SIGINFO) {
+        if (g_ak_prev_segv.sa_sigaction && g_ak_prev_segv.sa_sigaction != ak_dxvk_mmu_shield)
+            g_ak_prev_segv.sa_sigaction(sig, si, uctx);
+    } else if (g_ak_prev_segv.sa_handler && g_ak_prev_segv.sa_handler != SIG_DFL && g_ak_prev_segv.sa_handler != SIG_IGN) {
+        g_ak_prev_segv.sa_handler(sig);
+    } else {
+        signal(sig, SIG_DFL); raise(sig);
+    }
+}
+static void ak_ensure_dxvk_shield(void) {
+    struct sigaction cur;
+    if (sigaction(SIGSEGV, NULL, &cur) == 0 && cur.sa_sigaction != ak_dxvk_mmu_shield) {
+        g_ak_prev_segv = cur;
+        struct sigaction sa;
+        memset(&sa, 0, sizeof(sa));
+        sa.sa_sigaction = ak_dxvk_mmu_shield;
+        sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+        sigaction(SIGSEGV, &sa, NULL);
+    }
+}
+
 #include <sched.h>
 #include <signal.h>
 #include <stdint.h>
