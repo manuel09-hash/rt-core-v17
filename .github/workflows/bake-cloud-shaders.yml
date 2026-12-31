@@ -1,0 +1,30 @@
+name: Bake Cloud DXVK Shaders V19
+on:
+  workflow_dispatch:
+jobs:
+  bake-shaders:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Host Build Tools & Lavapipe Vulkan
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq meson ninja-build glslang-tools libsdl2-dev xvfb mesa-vulkan-drivers zlib1g-dev
+      - name: Clone DXVK & Apply Portable Cache Patch
+        run: |
+          git clone --depth 1 --recursive https://github.com/doitsujin/dxvk.git dxvk_host
+          cd dxvk_host && python3 ../android/patch_shader_cache.py
+      - name: Build Host DXVK & Bake All 36,970 Shaders
+        run: |
+          meson setup build_host dxvk_host --buildtype=release -Denable_d3d8=false -Denable_d3d9=false -Denable_d3d10=false -Denable_d3d11=true -Denable_dxgi=true -Dnative_sdl2=enabled -Dnative_sdl3=disabled -Dnative_glfw=disabled -Dbuild_id=false
+          ninja -C build_host src/dxgi/libdxvk_dxgi.so src/d3d11/libdxvk_d3d11.so
+          g++ -O3 -std=c++17 android/cloud_baker.cpp -lz -ldl -lpthread -o /tmp/cloud_baker
+          mkdir -p out/cloud_cache
+          LVP_ICD=$(ls /usr/share/vulkan/icd.d/*lvp*.json | head -n 1)
+          VK_ICD_FILENAMES="$LVP_ICD" DXVK_LOG_LEVEL=info DXVK_SHADER_CACHE=1 DXVK_SHADER_CACHE_PATH="$PWD/out/cloud_cache" DXVK_CONFIG="d3d11.enableShaderCache=True" LD_LIBRARY_PATH="$PWD/build_host/src/dxgi:$PWD/build_host/src/d3d11" xvfb-run -a /tmp/cloud_baker shaders/ak_unique_dxbc.pack "$PWD/build_host/src/dxgi/libdxvk_dxgi.so" "$PWD/build_host/src/d3d11/libdxvk_d3d11.so"
+          ls -lh out/cloud_cache/
+      - name: Upload Cloud-Baked DXVK Shader Pack
+        uses: actions/upload-artifact@v4
+        with:
+          name: dxvk-cloud-cache-v19
+          path: out/cloud_cache/*
