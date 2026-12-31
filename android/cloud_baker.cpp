@@ -1,3 +1,5 @@
+#include <SDL.h>
+#include <d3d11.h>
 #include <zlib.h>
 #include <dlfcn.h>
 #include <atomic>
@@ -25,6 +27,7 @@ static int parse_stage(const uint8_t* bc, uint32_t len) {
 
 int main(int argc, char** argv) {
     if (argc < 4) { fprintf(stderr, "Usage: cloud_baker <pack> <dxgi.so> <d3d11.so>\n"); return 1; }
+    SDL_Init(SDL_INIT_VIDEO);
     FILE* pf = fopen(argv[1], "rb");
     if (!pf) { perror("fopen pack"); return 1; }
     fseek(pf, 0, SEEK_END); size_t csz = (size_t)ftell(pf); fseek(pf, 0, SEEK_SET);
@@ -33,9 +36,7 @@ int main(int argc, char** argv) {
     fclose(pf);
     uLongf usz = 140UL << 20;
     std::vector<uint8_t> raw(usz);
-    if (uncompress(raw.data(), &usz, cbuf.data(), csz) != Z_OK || memcmp(raw.data(), "AKDX", 4) != 0) {
-        fprintf(stderr, "uncompress failed!\n"); return 1;
-    }
+    if (uncompress(raw.data(), &usz, cbuf.data(), csz) != Z_OK || memcmp(raw.data(), "AKDX", 4) != 0) return 1;
     uint32_t cnt = 0; memcpy(&cnt, raw.data() + 4, 4);
     std::vector<ShItem> items; items.reserve(cnt);
     size_t pos = 8;
@@ -52,20 +53,17 @@ int main(int argc, char** argv) {
     }
     raw.clear(); raw.shrink_to_fit(); cbuf.clear(); cbuf.shrink_to_fit();
     printf("Unpacked %zu unique DXBC shaders. Initializing Cloud DXVK...\n", items.size());
+    fflush(stdout);
     void* dxgi = dlopen(argv[2], RTLD_NOW | RTLD_GLOBAL);
     void* d3d  = dlopen(argv[3], RTLD_NOW | RTLD_GLOBAL);
     if (!dxgi || !d3d) { fprintf(stderr, "dlopen failed: %s\n", dlerror()); return 1; }
-    typedef int32_t (*PFN_Create)(void*, int, void*, uint32_t, const void*, uint32_t, uint32_t, void**, void*, void**);
+    typedef HRESULT (*PFN_Create)(IDXGIAdapter*, D3D_DRIVER_TYPE, HMODULE, UINT, const D3D_FEATURE_LEVEL*, UINT, UINT, ID3D11Device**, D3D_FEATURE_LEVEL*, ID3D11DeviceContext**);
     auto fnCreate = (PFN_Create)dlsym(d3d, "D3D11CreateDevice");
-    void* dev = nullptr; void* ctx = nullptr; uint32_t fl = 0;
-    int32_t hr = fnCreate ? fnCreate(nullptr, 1, nullptr, 0, nullptr, 0, 7, &dev, &fl, &ctx) : -1;
-    if (hr < 0 || !dev) { fprintf(stderr, "D3D11CreateDevice failed hr=0x%x\n", hr); return 1; }
-    typedef uint32_t (*PFN_Rel)(void*);
-    typedef int32_t (*PFN_CS)(void*, const void*, size_t, void*, void**);
-    void** vt = *(void***)dev;
-    auto fnVS = (PFN_CS)*(vt + 12); auto fnGS = (PFN_CS)*(vt + 13);
-    auto fnPS = (PFN_CS)*(vt + 15); auto fnHS = (PFN_CS)*(vt + 16);
-    auto fnDS = (PFN_CS)*(vt + 17); auto fnCS = (PFN_CS)*(vt + 18);
+    ID3D11Device* dev = nullptr; ID3D11DeviceContext* ctx = nullptr; D3D_FEATURE_LEVEL fl;
+    HRESULT hr = fnCreate ? fnCreate(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &dev, &fl, &ctx) : E_FAIL;
+    if (FAILED(hr) || !dev) { fprintf(stderr, "D3D11CreateDevice failed hr=0x%x\n", (unsigned)hr); return 1; }
+    printf("D3D11Device READY! Baking %zu shaders on 8 threads...\n", items.size());
+    fflush(stdout);
     std::atomic<size_t> nextIdx{0}; std::atomic<size_t> okCnt{0};
     unsigned nth = std::thread::hardware_concurrency(); if (nth < 4) nth = 4; if (nth > 8) nth = 8;
     std::vector<std::thread> pool;
@@ -75,24 +73,20 @@ int main(int argc, char** argv) {
                 size_t idx = nextIdx.fetch_add(1, std::memory_order_relaxed);
                 if (idx >= items.size()) break;
                 const auto& it = items[idx];
-                void* sh = nullptr; int32_t r = -1;
-                if (it.stage == 0) r = fnPS(dev, it.words.data(), it.blen, nullptr, &sh);
-                else if (it.stage == 1) r = fnVS(dev, it.words.data(), it.blen, nullptr, &sh);
-                else if (it.stage == 2) r = fnGS(dev, it.words.data(), it.blen, nullptr, &sh);
-                else if (it.stage == 3) r = fnHS(dev, it.words.data(), it.blen, nullptr, &sh);
-                else if (it.stage == 4) r = fnDS(dev, it.words.data(), it.blen, nullptr, &sh);
-                else if (it.stage == 5) r = fnCS(dev, it.words.data(), it.blen, nullptr, &sh);
-                if (r >= 0 && sh) {
-                    okCnt.fetch_add(1, std::memory_order_relaxed);
-                    void** sv = *(void***)sh; ((PFN_Rel)*(sv + 2))(sh);
-                }
+                if (it.stage == 0) { ID3D11PixelShader* s = nullptr; if (SUCCEEDED(dev->CreatePixelShader(it.words.data(), it.blen, nullptr, &s)) && s) { okCnt.fetch_add(1, std::memory_order_relaxed); s->Release(); } }
+                else if (it.stage == 1) { ID3D11VertexShader* s = nullptr; if (SUCCEEDED(dev->CreateVertexShader(it.words.data(), it.blen, nullptr, &s)) && s) { okCnt.fetch_add(1, std::memory_order_relaxed); s->Release(); } }
+                else if (it.stage == 2) { ID3D11GeometryShader* s = nullptr; if (SUCCEEDED(dev->CreateGeometryShader(it.words.data(), it.blen, nullptr, &s)) && s) { okCnt.fetch_add(1, std::memory_order_relaxed); s->Release(); } }
+                else if (it.stage == 3) { ID3D11HullShader* s = nullptr; if (SUCCEEDED(dev->CreateHullShader(it.words.data(), it.blen, nullptr, &s)) && s) { okCnt.fetch_add(1, std::memory_order_relaxed); s->Release(); } }
+                else if (it.stage == 4) { ID3D11DomainShader* s = nullptr; if (SUCCEEDED(dev->CreateDomainShader(it.words.data(), it.blen, nullptr, &s)) && s) { okCnt.fetch_add(1, std::memory_order_relaxed); s->Release(); } }
+                else if (it.stage == 5) { ID3D11ComputeShader* s = nullptr; if (SUCCEEDED(dev->CreateComputeShader(it.words.data(), it.blen, nullptr, &s)) && s) { okCnt.fetch_add(1, std::memory_order_relaxed); s->Release(); } }
             }
         });
     }
     for (auto& th : pool) th.join();
-    printf("Compiled %zu / %zu shaders! Flushing DxvkShaderCache to disk...\n", okCnt.load(), items.size());
-    if (ctx) { void** cv = *(void***)ctx; ((PFN_Rel)*(cv + 2))(ctx); }
-    void** dv = *(void***)dev; ((PFN_Rel)*(dv + 2))(dev);
-    printf("Cloud DXVK cache flush complete!\n");
+    printf("SUCCESS: Baked %zu / %zu shaders! Flushing BatmanAK.dxvk.bin + .lut...\n", okCnt.load(), items.size());
+    fflush(stdout);
+    if (ctx) ctx->Release();
+    dev->Release();
+    SDL_Quit();
     return okCnt.load() > 30000 ? 0 : 1;
 }

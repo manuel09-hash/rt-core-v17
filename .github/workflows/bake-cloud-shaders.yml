@@ -21,7 +21,7 @@ jobs:
           DXGI_SO=$(find "$PWD/build_host" -name '*dxgi*.so' | head -n 1)
           D3D11_SO=$(find "$PWD/build_host" -name '*d3d11*.so' | head -n 1)
           echo "Found DXGI=$DXGI_SO D3D11=$D3D11_SO"
-          g++ -O3 -std=c++17 android/cloud_baker.cpp -lz -ldl -lpthread -o /tmp/cloud_baker
+          g++ -O3 -std=c++17 -Idxvk_host/include/native/directx -Idxvk_host/include/native/windows -Idxvk_host/include/native/wsi $(pkg-config --cflags sdl2) android/cloud_baker.cpp $(pkg-config --libs sdl2) -lz -ldl -lpthread -o /tmp/cloud_baker
           mkdir -p out/cloud_cache
           LVP_ICD=$(ls /usr/share/vulkan/icd.d/*lvp*.json | head -n 1)
           VK_ICD_FILENAMES="$LVP_ICD" DXVK_WSI_DRIVER=SDL2 SDL_VIDEODRIVER=x11 DXVK_LOG_LEVEL=info DXVK_SHADER_CACHE=1 DXVK_SHADER_CACHE_PATH="$PWD/out/cloud_cache" DXVK_CONFIG="d3d11.enableShaderCache=True" LD_LIBRARY_PATH="$(dirname "$DXGI_SO"):$(dirname "$D3D11_SO")" xvfb-run -a /tmp/cloud_baker shaders/ak_unique_dxbc.pack "$DXGI_SO" "$D3D11_SO"
