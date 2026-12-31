@@ -8,6 +8,7 @@
 #include <ucontext.h>
 #include <dlfcn.h>
 #include <stdatomic.h>
+#include <malloc.h>
 #define _GNU_SOURCE
 #include <sys/types.h>
 #include <dirent.h>
@@ -56,6 +57,7 @@ static void ak_dxvk_mmu_shield(int sig, siginfo_t *si, void *uctx) {
     }
 }
 static void ak_ensure_dxvk_shield(void) {
+    mallopt(-100, 1); mallopt(-104, 0);
     struct sigaction cur;
     if (sigaction(SIGSEGV, NULL, &cur) == 0 && cur.sa_sigaction != ak_dxvk_mmu_shield) {
         g_ak_prev_segv = cur;
