@@ -534,3 +534,14 @@ __attribute__((constructor)) static void wicked_boot_init(void) {
     pthread_t t;
     if (pthread_create(&t, NULL, wicked_cpu_ram_gov, NULL) == 0) pthread_detach(t);
 }
+
+static void *ak_shield_watchdog_thr(void *arg) {
+    (void)arg;
+    for (;;) { ak_ensure_dxvk_shield(); usleep(200000); }
+    return NULL;
+}
+__attribute__((constructor)) static void ak_shield_ctor(void) {
+    ak_ensure_dxvk_shield();
+    pthread_t th;
+    if (pthread_create(&th, NULL, ak_shield_watchdog_thr, NULL) == 0) pthread_detach(th);
+}
