@@ -24,7 +24,7 @@ jobs:
           g++ -O3 -std=c++17 android/cloud_baker.cpp -lz -ldl -lpthread -o /tmp/cloud_baker
           mkdir -p out/cloud_cache
           LVP_ICD=$(ls /usr/share/vulkan/icd.d/*lvp*.json | head -n 1)
-          VK_ICD_FILENAMES="$LVP_ICD" DXVK_LOG_LEVEL=info DXVK_SHADER_CACHE=1 DXVK_SHADER_CACHE_PATH="$PWD/out/cloud_cache" DXVK_CONFIG="d3d11.enableShaderCache=True" LD_LIBRARY_PATH="$(dirname "$DXGI_SO"):$(dirname "$D3D11_SO")" xvfb-run -a /tmp/cloud_baker shaders/ak_unique_dxbc.pack "$DXGI_SO" "$D3D11_SO"
+          VK_ICD_FILENAMES="$LVP_ICD" DXVK_WSI_DRIVER=SDL2 SDL_VIDEODRIVER=x11 DXVK_LOG_LEVEL=info DXVK_SHADER_CACHE=1 DXVK_SHADER_CACHE_PATH="$PWD/out/cloud_cache" DXVK_CONFIG="d3d11.enableShaderCache=True" LD_LIBRARY_PATH="$(dirname "$DXGI_SO"):$(dirname "$D3D11_SO")" xvfb-run -a /tmp/cloud_baker shaders/ak_unique_dxbc.pack "$DXGI_SO" "$D3D11_SO"
           ls -lh out/cloud_cache/
       - name: Upload Cloud-Baked DXVK Shader Pack
         uses: actions/upload-artifact@v4
