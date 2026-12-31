@@ -62,6 +62,9 @@ typedef void     (*pfn_trimCmdPool_t)(VkDevice, VkCommandPool, VkFlags);
 typedef VkResult (*pfn_beginCB_t)(VkCommandBuffer, const void*);
 typedef void     (*pfn_cmdBindPipe_t)(VkCommandBuffer, uint32_t, VkPipeline);
 
+extern void ak_s2fg_on_device(VkDevice dev, PFN_gdpa_t gdpa);
+extern void ak_s2fg_destroy_swapchain(VkDevice dev);
+extern void ak_s2fg_on_present(VkQueue q, const void *pi);
 static VkDevice g_sv_dev = NULL;
 static PFN_gdpa_t g_sv_gdpa = NULL;
 static pfn_createSwap_t     p_createSwap = NULL;
@@ -197,6 +200,7 @@ int ak_mirage_rpnone_create_rp(VkDevice dev, const VkRenderPassCreateInfo *pCI, 
 
 void ak_sv_on_instance(void *inst, void *gipa) { (void)inst; (void)gipa; }
 void ak_sv_on_device(void *pd, void *dev, void *gdpa) {
+    ak_s2fg_on_device(pd, dev);
     (void)pd; g_sv_dev = (VkDevice)dev; g_sv_gdpa = (PFN_gdpa_t)gdpa;
     if (!g_sv_dev || !g_sv_gdpa) return;
     p_createSwap     = (pfn_createSwap_t)g_sv_gdpa(g_sv_dev, "vkCreateSwapchainKHR");
@@ -218,8 +222,10 @@ void ak_sv_on_device(void *pd, void *dev, void *gdpa) {
 int ak_sv_create_swapchain(void *dev, const void *pCI_raw, const void *pAlloc, uint64_t *pSwap) {
     return p_createSwap ? (int)p_createSwap((VkDevice)dev, pCI_raw, pAlloc, pSwap) : -1;
 }
-void ak_sv_destroy_swapchain(void *dev, uint64_t sw) { (void)dev; (void)sw; }
+void ak_sv_destroy_swapchain(void *dev, uint64_t sw) {
+    ak_s2fg_destroy_swapchain(g_sv_dev); (void)dev; (void)sw; }
 int ak_sv_queue_present(void *q_raw, const void *pPI_raw) {
+    ak_s2fg_on_present(q_raw, pPI_raw);
     if (!p_queuePresent) return -1;
     if ((++g_frame_no % 600u) == 0u && g_sv_dev && p_trimCmdPool) {
         pthread_mutex_lock(&g_cp_mtx);

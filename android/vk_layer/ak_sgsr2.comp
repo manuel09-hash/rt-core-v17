@@ -1,0 +1,65 @@
+#version 450
+layout(local_size_x = 16, local_size_y = 16) in;
+layout(binding = 0, rgba8) uniform readonly image2D uCurr;
+layout(binding = 1, rgba8) uniform readonly image2D uPrev;
+layout(binding = 2, rgba8) uniform readonly image2D uHist;
+layout(binding = 3, rgba8) uniform writeonly image2D uOut;
+layout(binding = 4, rg16f) uniform writeonly image2D uFlow;
+layout(push_constant) uniform PC {
+    uint width; uint height; uint mode; float sharp;
+} pc;
+#define LOAD_IMG(IMG, P) imageLoad(IMG, clamp((P), ivec2(0), ivec2(int(pc.width) - 1, int(pc.height) - 1))).rgb
+vec3 rgb2ycocg(vec3 c) {
+    float co = c.r - c.b;
+    float t = c.b + co * 0.5;
+    float cg = c.g - t;
+    return vec3(t + cg * 0.5, co, cg);
+}
+vec3 ycocg2rgb(vec3 y) {
+    float t = y.x - y.z * 0.5;
+    float g = y.z + t;
+    float b = t - y.y * 0.5;
+    return clamp(vec3(b + y.y, g, b), 0.0, 1.0);
+}
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= int(pc.width) || p.y >= int(pc.height)) return;
+    vec3 c  = LOAD_IMG(uCurr, p);
+    vec3 n  = LOAD_IMG(uCurr, p + ivec2(0, -1));
+    vec3 s  = LOAD_IMG(uCurr, p + ivec2(0,  1));
+    vec3 e  = LOAD_IMG(uCurr, p + ivec2(1,  0));
+    vec3 w  = LOAD_IMG(uCurr, p + ivec2(-1, 0));
+    vec3 prevC = LOAD_IMG(uPrev, p);
+    vec3 dI = c - prevC;
+    vec3 gx = (e - w) * 0.5;
+    vec3 gy = (s - n) * 0.5;
+    float lDt = dot(dI, vec3(0.299, 0.587, 0.114));
+    float lGx = dot(gx, vec3(0.299, 0.587, 0.114));
+    float lGy = dot(gy, vec3(0.299, 0.587, 0.114));
+    float denom = lGx * lGx + lGy * lGy + 0.0025;
+    vec2 mv = clamp(-lDt * vec2(lGx, lGy) / denom, vec2(-8.0), vec2(8.0));
+    imageStore(uFlow, p, vec4(mv, 0.0, 0.0));
+    vec3 res = c;
+    if (pc.mode == 4u) {
+        ivec2 hp = clamp(ivec2(round(vec2(p) - mv)), ivec2(0), ivec2(int(pc.width) - 1, int(pc.height) - 1));
+        vec3 hist = imageLoad(uHist, hp).rgb;
+        vec3 yC = rgb2ycocg(c);
+        vec3 yN = rgb2ycocg(n), yS = rgb2ycocg(s), yE = rgb2ycocg(e), yW = rgb2ycocg(w);
+        vec3 m1 = (yC + yN + yS + yE + yW) * 0.2;
+        vec3 m2 = (yC*yC + yN*yN + yS*yS + yE*yE + yW*yW) * 0.2;
+        vec3 sig = sqrt(max(m2 - m1 * m1, vec3(0.0)));
+        vec3 lo = m1 - sig * 1.15;
+        vec3 hi = m1 + sig * 1.15;
+        vec3 yH = clamp(rgb2ycocg(hist), lo, hi);
+        float hudStatic = (abs(lDt) < 0.004 && length(vec2(lGx, lGy)) > 0.18) ? 0.0 : 0.82;
+        res = ycocg2rgb(mix(yC, yH, hudStatic));
+    }
+    if (pc.mode >= 1u) {
+        vec3 mn = min(res, min(min(n, s), min(e, w)));
+        vec3 mx = max(res, max(max(n, s), max(e, w)));
+        vec3 blur = (n + s + e + w) * 0.25;
+        float str = clamp(pc.sharp, 0.0, 1.0) * (pc.mode == 4u ? 0.75 : 0.90);
+        res = clamp(res + (res - blur) * str, mn * 0.92, mx * 1.05);
+    }
+    imageStore(uOut, p, vec4(res, 1.0));
+}
