@@ -101,12 +101,19 @@ print('diag patched')
 import os, runpy
 runpy.run_path(os.path.join(os.path.dirname(__file__), 'patch_dxvk_postfx.py'))
 
-wsi_plat = 'src/wsi/sdl3/wsi_platform_sdl3.cpp'
 wpt = open(wsi_plat).read()
 if '<cstdlib>' not in wpt: wpt = '#include <cstdlib>' + chr(10) + wpt
-wpt = wpt.replace('!SDL_InitSubSystem(', '(!std::getenv("ARKHAM_HEADLESS_BAKE") && !SDL_InitSubSystem(')
 wpt = wpt.replace('SDL_InitSubSystem(SDL_INIT_VIDEO))', 'SDL_InitSubSystem(SDL_INIT_VIDEO)))')
-wpt = wpt.replace('!SDL_Init(', '(!std::getenv("ARKHAM_HEADLESS_BAKE") && !SDL_Init(')
 wpt = wpt.replace('SDL_Init(SDL_INIT_VIDEO))', 'SDL_Init(SDL_INIT_VIDEO)))')
 open(wsi_plat, 'w').write(wpt)
-print('Patched headless SDL3 WSI guard')
+
+uf_p = 'src/util/util_file.cpp'
+uf = open(uf_p).read()
+uf = uf.replace('StlFile(const std::string& path, FileFlags flags) {', 'StlFile(const std::string& path, FileFlags flags) : m_flags(flags) {', 1)
+open(uf_p, 'w').write(uf)
+sc_p = 'src/dxvk/dxvk_shader_cache.cpp'
+if __import__('os').path.isfile(sc_p):
+    sc = open(sc_p).read()
+    sc = sc.replace('std::string exePath = env::getExePath();', 'std::string exePath = "/arkham/BatmanAK.exe";', 1)
+    open(sc_p, 'w').write(sc)
+print('Patched DXVK StlFile m_flags + Android DxvkShaderCache!')

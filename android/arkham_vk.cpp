@@ -14,7 +14,6 @@
 #include <cstring>
 #include <mutex>
 #include <string>
-#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -22,13 +21,15 @@
 static const char* kCacheDir = "/sdcard/Download/ArkhamKnightRecomp";
 static const char* kDxbcPack = "/sdcard/Download/ak_unique_dxbc.pack";
 static const char* kPsoFile  = "/sdcard/Download/ArkhamKnightRecomp/mirage_turnip_pso.bin";
-static const char* kStampFile= "/sdcard/Download/ArkhamKnightRecomp/turnip_baked_v19.stamp";
+static const char* kStampFile= "/sdcard/Download/ArkhamKnightRecomp/turnip_baked_v19_1.stamp";
 static const char* kLiveFile = "/sdcard/Download/ak_v19_mirage_live.txt";
 
 static void* g_real_vk = nullptr;
 static PFN_vkGetInstanceProcAddr g_real_gipa = nullptr;
 static PFN_vkGetDeviceProcAddr g_real_gdpa = nullptr;
 static PFN_vkCreateInstance g_real_create_inst = nullptr;
+static PFN_vkCreateDevice g_real_create_dev = nullptr;
+static PFN_vkDestroyDevice g_real_destroy_dev = nullptr;
 static PFN_vkGetPhysicalDeviceProperties g_real_gpdp = nullptr;
 static PFN_vkGetPhysicalDeviceMemoryProperties g_real_gpdmp = nullptr;
 static PFN_vkGetPhysicalDeviceMemoryProperties2 g_real_gpdmp2 = nullptr;
@@ -53,11 +54,9 @@ static VkDevice g_main_dev = VK_NULL_HANDLE;
 static VkPipelineCache g_main_pc = VK_NULL_HANDLE;
 static uint32_t g_present_cnt = 0;
 
-static std::atomic<uint32_t> g_bake_total{0};
+static std::atomic<uint32_t> g_bake_total{36970};
 static std::atomic<uint32_t> g_bake_done{0};
-static std::atomic<uint32_t> g_bake_fin{0};
 static std::string g_pending_stamp;
-static std::string g_nlib_dir;
 static std::string g_gpu_banner = "ADRENO TURNIP VULKAN ENGINE";
 
 static std::string with_slash(const char* s) {
@@ -99,6 +98,30 @@ static void save_pso_atomic(VkDevice dev, VkPipelineCache pc) {
     if (f) { fwrite(buf.data(), 1, sz, f); fclose(f); rename(tmpP.c_str(), kPsoFile); }
 }
 
+static VkPipelineCache create_or_load_pso(VkDevice dev) {
+    if (!dev || !g_real_create_pc) return VK_NULL_HANDLE;
+    VkPipelineCache pc = VK_NULL_HANDLE;
+    VkPipelineCacheCreateInfo ci{}; ci.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
+    FILE* f = fopen(kPsoFile, "rb");
+    if (f) {
+        fseek(f, 0, SEEK_END); long sz = ftell(f); fseek(f, 0, SEEK_SET);
+        if (sz > 64 && sz < (384L << 20)) {
+            std::vector<uint8_t> d((size_t)sz);
+            if (fread(d.data(), 1, (size_t)sz, f) == (size_t)sz) {
+                ci.initialDataSize = (size_t)sz; ci.pInitialData = d.data();
+                if (g_real_create_pc(dev, &ci, nullptr, &pc) == VK_SUCCESS && pc) {
+                    g_pso_loaded_kb.store((uint64_t)sz >> 10);
+                    fclose(f); return pc;
+                }
+            }
+        }
+        fclose(f);
+    }
+    ci.initialDataSize = 0; ci.pInitialData = nullptr;
+    g_real_create_pc(dev, &ci, nullptr, &pc);
+    return pc;
+}
+
 static void clamp_heaps(VkPhysicalDeviceMemoryProperties* mp) {
     if (!mp) return;
     const VkDeviceSize kMaxHeap = 1850ULL << 20;
@@ -127,14 +150,7 @@ static void clamp_props2(VkPhysicalDeviceMemoryProperties2* p2) {
 
 static VKAPI_ATTR void VKAPI_CALL hook_gpdp(VkPhysicalDevice pd, VkPhysicalDeviceProperties* pr) {
     if (g_real_gpdp) g_real_gpdp(pd, pr);
-    if (!pr || getenv("ARKHAM_HEADLESS_BAKE")) return;
-    std::string st = make_uuid_stamp(*pr);
-    FILE* f = fopen(kStampFile, "rb");
-    char oldSt[128] = {0};
-    if (f) { size_t n = fread(oldSt, 1, 120, f); oldSt[n] = 0; fclose(f); }
-    if (oldSt[0] && st != oldSt) unlink(kPsoFile);
 }
-
 static VKAPI_ATTR void VKAPI_CALL hook_gpdmp(VkPhysicalDevice pd, VkPhysicalDeviceMemoryProperties* mp) {
     if (g_real_gpdmp) g_real_gpdmp(pd, mp);
     clamp_heaps(mp);
@@ -171,35 +187,6 @@ static VKAPI_ATTR void VKAPI_CALL hook_free(VkDevice dev, VkDeviceMemory mem, co
     if (g_real_free) g_real_free(dev, mem, ac);
 }
 
-static VKAPI_ATTR VkResult VKAPI_CALL hook_create_pc(VkDevice dev, const VkPipelineCacheCreateInfo* ci, const VkAllocationCallbacks* ac, VkPipelineCache* pc) {
-    VkResult r = VK_ERROR_INITIALIZATION_FAILED;
-    if (ci && ci->initialDataSize == 0) {
-        FILE* f = fopen(kPsoFile, "rb");
-        if (f) {
-            fseek(f, 0, SEEK_END); long sz = ftell(f); fseek(f, 0, SEEK_SET);
-            if (sz > 64 && sz < (384L << 20)) {
-                std::vector<uint8_t> d((size_t)sz);
-                if (fread(d.data(), 1, (size_t)sz, f) == (size_t)sz) {
-                    VkPipelineCacheCreateInfo mci = *ci;
-                    mci.initialDataSize = (size_t)sz; mci.pInitialData = d.data();
-                    r = g_real_create_pc(dev, &mci, ac, pc);
-                    if (r == VK_SUCCESS) g_pso_loaded_kb.store((uint64_t)sz >> 10);
-                }
-            }
-            fclose(f);
-        }
-    }
-    if (r != VK_SUCCESS) r = g_real_create_pc(dev, ci, ac, pc);
-    if (r == VK_SUCCESS && pc) { g_main_dev = dev; g_main_pc = *pc; }
-    return r;
-}
-
-static VKAPI_ATTR void VKAPI_CALL hook_destroy_pc(VkDevice dev, VkPipelineCache pc, const VkAllocationCallbacks* ac) {
-    save_pso_atomic(dev, pc);
-    if (pc == g_main_pc) g_main_pc = VK_NULL_HANDLE;
-    if (g_real_destroy_pc) g_real_destroy_pc(dev, pc, ac);
-}
-
 static VKAPI_ATTR VkResult VKAPI_CALL hook_cgp(VkDevice dev, VkPipelineCache pc, uint32_t cnt, const VkGraphicsPipelineCreateInfo* cis, const VkAllocationCallbacks* ac, VkPipeline* pipes) {
     g_vk_pipes_busy.fetch_add(1, std::memory_order_relaxed);
     VkPipelineCache usePc = pc ? pc : g_main_pc;
@@ -233,36 +220,57 @@ static VKAPI_ATTR VkResult VKAPI_CALL hook_present(VkQueue q, const VkPresentInf
     return g_real_present(q, pi);
 }
 
-static PFN_vkVoidFunction resolve_dev_hook(VkDevice dev, const char* nm) {
-    if (!nm || !g_real_gdpa) return nullptr;
-    if (dev) {
-        if (!g_real_alloc) g_real_alloc = (PFN_vkAllocateMemory)g_real_gdpa(dev, "vkAllocateMemory");
-        if (!g_real_free) g_real_free = (PFN_vkFreeMemory)g_real_gdpa(dev, "vkFreeMemory");
-        if (!g_real_create_pc) g_real_create_pc = (PFN_vkCreatePipelineCache)g_real_gdpa(dev, "vkCreatePipelineCache");
-        if (!g_real_destroy_pc) g_real_destroy_pc = (PFN_vkDestroyPipelineCache)g_real_gdpa(dev, "vkDestroyPipelineCache");
-        if (!g_real_get_pc) g_real_get_pc = (PFN_vkGetPipelineCacheData)g_real_gdpa(dev, "vkGetPipelineCacheData");
-        if (!g_real_cgp) g_real_cgp = (PFN_vkCreateGraphicsPipelines)g_real_gdpa(dev, "vkCreateGraphicsPipelines");
-        if (!g_real_ccp) g_real_ccp = (PFN_vkCreateComputePipelines)g_real_gdpa(dev, "vkCreateComputePipelines");
-        if (!g_real_present) g_real_present = (PFN_vkQueuePresentKHR)g_real_gdpa(dev, "vkQueuePresentKHR");
+static void init_dev_ptrs(VkDevice dev) {
+    if (!dev || !g_real_gdpa) return;
+    g_real_destroy_dev = (PFN_vkDestroyDevice)g_real_gdpa(dev, "vkDestroyDevice");
+    g_real_alloc = (PFN_vkAllocateMemory)g_real_gdpa(dev, "vkAllocateMemory");
+    g_real_free = (PFN_vkFreeMemory)g_real_gdpa(dev, "vkFreeMemory");
+    g_real_create_pc = (PFN_vkCreatePipelineCache)g_real_gdpa(dev, "vkCreatePipelineCache");
+    g_real_destroy_pc = (PFN_vkDestroyPipelineCache)g_real_gdpa(dev, "vkDestroyPipelineCache");
+    g_real_get_pc = (PFN_vkGetPipelineCacheData)g_real_gdpa(dev, "vkGetPipelineCacheData");
+    g_real_cgp = (PFN_vkCreateGraphicsPipelines)g_real_gdpa(dev, "vkCreateGraphicsPipelines");
+    g_real_ccp = (PFN_vkCreateComputePipelines)g_real_gdpa(dev, "vkCreateComputePipelines");
+    g_real_present = (PFN_vkQueuePresentKHR)g_real_gdpa(dev, "vkQueuePresentKHR");
+}
+
+static VKAPI_ATTR void VKAPI_CALL hook_destroy_dev(VkDevice dev, const VkAllocationCallbacks* ac) {
+    if (dev && dev == g_main_dev && g_main_pc) {
+        save_pso_atomic(dev, g_main_pc);
+        if (g_real_destroy_pc) g_real_destroy_pc(dev, g_main_pc, nullptr);
+        g_main_pc = VK_NULL_HANDLE;
+        g_main_dev = VK_NULL_HANDLE;
+        { std::lock_guard<std::mutex> lk(g_mem_mtx); g_mem_sizes.clear(); }
+        g_live_vram.store(0, std::memory_order_relaxed);
     }
-    if (!strcmp(nm, "vkAllocateMemory") && g_real_alloc) return (PFN_vkVoidFunction)hook_alloc;
-    if (!strcmp(nm, "vkFreeMemory") && g_real_free) return (PFN_vkVoidFunction)hook_free;
-    if (!strcmp(nm, "vkCreatePipelineCache") && g_real_create_pc) return (PFN_vkVoidFunction)hook_create_pc;
-    if (!strcmp(nm, "vkDestroyPipelineCache") && g_real_destroy_pc) return (PFN_vkVoidFunction)hook_destroy_pc;
-    if (!strcmp(nm, "vkCreateGraphicsPipelines") && g_real_cgp) return (PFN_vkVoidFunction)hook_cgp;
-    if (!strcmp(nm, "vkCreateComputePipelines") && g_real_ccp) return (PFN_vkVoidFunction)hook_ccp;
-    if (!strcmp(nm, "vkQueuePresentKHR") && g_real_present) return (PFN_vkVoidFunction)hook_present;
-    return nullptr;
+    if (g_real_destroy_dev) g_real_destroy_dev(dev, ac);
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL hook_create_dev(VkPhysicalDevice pd, const VkDeviceCreateInfo* ci, const VkAllocationCallbacks* ac, VkDevice* pDev) {
+    VkResult r = g_real_create_dev(pd, ci, ac, pDev);
+    if (r == VK_SUCCESS && pDev && *pDev) {
+        init_dev_ptrs(*pDev);
+        g_main_dev = *pDev;
+        g_main_pc = create_or_load_pso(*pDev);
+    }
+    return r;
 }
 
 static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL hook_gdpa(VkDevice dev, const char* nm) {
-    if (PFN_vkVoidFunction h = resolve_dev_hook(dev, nm)) return h;
-    return g_real_gdpa ? g_real_gdpa(dev, nm) : nullptr;
+    if (!nm || !g_real_gdpa) return nullptr;
+    if (dev && !g_real_alloc) init_dev_ptrs(dev);
+    if (!strcmp(nm, "vkDestroyDevice") && g_real_destroy_dev) return (PFN_vkVoidFunction)hook_destroy_dev;
+    if (!strcmp(nm, "vkAllocateMemory") && g_real_alloc) return (PFN_vkVoidFunction)hook_alloc;
+    if (!strcmp(nm, "vkFreeMemory") && g_real_free) return (PFN_vkVoidFunction)hook_free;
+    if (!strcmp(nm, "vkCreateGraphicsPipelines") && g_real_cgp) return (PFN_vkVoidFunction)hook_cgp;
+    if (!strcmp(nm, "vkCreateComputePipelines") && g_real_ccp) return (PFN_vkVoidFunction)hook_ccp;
+    if (!strcmp(nm, "vkQueuePresentKHR") && g_real_present) return (PFN_vkVoidFunction)hook_present;
+    return g_real_gdpa(dev, nm);
 }
 
 static VKAPI_ATTR VkResult VKAPI_CALL hook_create_inst(const VkInstanceCreateInfo* ci, const VkAllocationCallbacks* ac, VkInstance* inst) {
     VkResult r = g_real_create_inst(ci, ac, inst);
     if (r == VK_SUCCESS && inst && *inst) {
+        g_real_create_dev = (PFN_vkCreateDevice)g_real_gipa(*inst, "vkCreateDevice");
         g_real_gpdp = (PFN_vkGetPhysicalDeviceProperties)g_real_gipa(*inst, "vkGetPhysicalDeviceProperties");
         g_real_gpdmp = (PFN_vkGetPhysicalDeviceMemoryProperties)g_real_gipa(*inst, "vkGetPhysicalDeviceMemoryProperties");
         g_real_gpdmp2 = (PFN_vkGetPhysicalDeviceMemoryProperties2)g_real_gipa(*inst, "vkGetPhysicalDeviceMemoryProperties2");
@@ -281,6 +289,7 @@ extern "C" VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInst
         return g_real_create_inst ? (PFN_vkVoidFunction)hook_create_inst : nullptr;
     }
     if (inst) {
+        if (!strcmp(nm, "vkCreateDevice")) { if (!g_real_create_dev) g_real_create_dev = (PFN_vkCreateDevice)g_real_gipa(inst, nm); return (PFN_vkVoidFunction)hook_create_dev; }
         if (!strcmp(nm, "vkGetPhysicalDeviceProperties")) { if (!g_real_gpdp) g_real_gpdp = (PFN_vkGetPhysicalDeviceProperties)g_real_gipa(inst, nm); return (PFN_vkVoidFunction)hook_gpdp; }
         if (!strcmp(nm, "vkGetPhysicalDeviceMemoryProperties")) { if (!g_real_gpdmp) g_real_gpdmp = (PFN_vkGetPhysicalDeviceMemoryProperties)g_real_gipa(inst, nm); return (PFN_vkVoidFunction)hook_gpdmp; }
         if (!strcmp(nm, "vkGetPhysicalDeviceMemoryProperties2")) { if (!g_real_gpdmp2) g_real_gpdmp2 = (PFN_vkGetPhysicalDeviceMemoryProperties2)g_real_gipa(inst, nm); return (PFN_vkVoidFunction)hook_gpdmp2; }
@@ -315,19 +324,8 @@ static int parse_dxbc_stage(const uint8_t* bc, uint32_t len) {
     return -1;
 }
 
-extern "C" JNIEXPORT jint JNICALL Java_com_arkhamrecomp_android_LauncherActivity_nativeCheckBakeNeeded(
-    JNIEnv* env, jclass, jstring jHook, jstring jDir, jstring jName) {
-    const char* hk = jHook ? env->GetStringUTFChars(jHook, nullptr) : nullptr;
-    const char* dr = jDir ? env->GetStringUTFChars(jDir, nullptr) : nullptr;
-    const char* nm = jName ? env->GetStringUTFChars(jName, nullptr) : nullptr;
-    if (hk && *hk) { g_nlib_dir = hk; setenv("ARKHAM_VK_HOOK_DIR", hk, 1); }
-    if (dr && *dr && nm && *nm) { setenv("ARKHAM_VK_DRIVER_DIR", dr, 1); setenv("ARKHAM_VK_DRIVER_NAME", nm, 1); }
-    else { unsetenv("ARKHAM_VK_DRIVER_DIR"); unsetenv("ARKHAM_VK_DRIVER_NAME"); }
-    if (jHook) env->ReleaseStringUTFChars(jHook, hk);
-    if (jDir) env->ReleaseStringUTFChars(jDir, dr);
-    if (jName) env->ReleaseStringUTFChars(jName, nm);
+extern "C" JNIEXPORT jint JNICALL Java_com_arkhamrecomp_android_ArkhamActivity_nativeCheckBakeNeeded(JNIEnv*, jclass) {
     if (access(kDxbcPack, R_OK) != 0) return 0;
-    g_real_vk = nullptr; g_real_gipa = nullptr;
     open_real_driver();
     if (!g_real_gipa) return 0;
     auto pCI = (PFN_vkCreateInstance)g_real_gipa(VK_NULL_HANDLE, "vkCreateInstance");
@@ -352,109 +350,103 @@ extern "C" JNIEXPORT jint JNICALL Java_com_arkhamrecomp_android_LauncherActivity
     char oldSt[128] = {0};
     if (sf) { size_t n = fread(oldSt, 1, 120, sf); oldSt[n] = 0; fclose(sf); }
     struct stat pst{};
-    if (stamp == oldSt && stat(kPsoFile, &pst) == 0 && pst.st_size > (2L << 20)) return 0;
+    if (stamp == oldSt && stat(kPsoFile, &pst) == 0 && pst.st_size > (1L << 20)) return 0;
     unlink(kPsoFile);
     g_pending_stamp = stamp;
-    g_bake_total.store(36970); g_bake_done.store(0); g_bake_fin.store(0);
+    g_bake_total.store(36970); g_bake_done.store(0);
     return 36970;
 }
 
-extern "C" JNIEXPORT jstring JNICALL Java_com_arkhamrecomp_android_LauncherActivity_nativeGetGpuBanner(JNIEnv* env, jclass) {
+extern "C" JNIEXPORT jstring JNICALL Java_com_arkhamrecomp_android_ArkhamActivity_nativeGetGpuBanner(JNIEnv* env, jclass) {
     return env->NewStringUTF(g_gpu_banner.c_str());
 }
 
-extern "C" JNIEXPORT jlong JNICALL Java_com_arkhamrecomp_android_LauncherActivity_nativeGetBakeProgress(JNIEnv*, jclass) {
-    uint64_t fin = g_bake_fin.load(std::memory_order_relaxed) ? 1ULL : 0ULL;
+extern "C" JNIEXPORT jlong JNICALL Java_com_arkhamrecomp_android_ArkhamActivity_nativeGetBakeProgress(JNIEnv*, jclass) {
     uint64_t tot = g_bake_total.load(std::memory_order_relaxed);
     uint64_t dn  = g_bake_done.load(std::memory_order_relaxed);
-    return (jlong)((fin << 60) | (tot << 30) | dn);
+    return (jlong)((tot << 30) | dn);
 }
 
-extern "C" JNIEXPORT void JNICALL Java_com_arkhamrecomp_android_LauncherActivity_nativeStartBake(JNIEnv*, jclass) {
-    std::thread([]() {
-        FILE* pf = fopen(kDxbcPack, "rb");
-        if (!pf) { g_bake_fin.store(1); return; }
-        fseek(pf, 0, SEEK_END); size_t csz = (size_t)ftell(pf); fseek(pf, 0, SEEK_SET);
-        std::vector<uint8_t> cbuf(csz);
-        if (fread(cbuf.data(), 1, csz, pf) != csz) { fclose(pf); g_bake_fin.store(1); return; }
-        fclose(pf);
-        uLongf usz = 128UL << 20;
-        uint8_t* raw = (uint8_t*)malloc(usz);
-        if (!raw || uncompress(raw, &usz, cbuf.data(), csz) != Z_OK || usz < 16 || memcmp(raw, "AKDX", 4) != 0) {
-            if (raw) free(raw);
-            g_bake_fin.store(1); return;
-        }
-        cbuf.clear(); cbuf.shrink_to_fit();
-        uint32_t cnt = 0; memcpy(&cnt, raw + 4, 4);
-        g_bake_total.store(cnt);
-        setenv("ARKHAM_HEADLESS_BAKE", "1", 1);
-        setenv("DXVK_WSI_DRIVER", "SDL3", 1);
-        setenv("DXVK_CONFIG", "dxvk.enableGraphicsPipelineLibrary=True;dxvk.numCompilerThreads=6;dxvk.maxChunkSize=16", 1);
-        std::string nl = with_slash(g_nlib_dir.c_str());
-        dlopen((nl + "libSDL3.so").c_str(), RTLD_NOW | RTLD_GLOBAL);
-        dlopen((nl + "libdxvk_dxgi.so").c_str(), RTLD_NOW | RTLD_GLOBAL);
-        void* d3d = dlopen((nl + "libdxvk_d3d11.so").c_str(), RTLD_NOW | RTLD_GLOBAL);
-        typedef int32_t (*PFN_CreateDev)(void*, int, void*, uint32_t, const void*, uint32_t, uint32_t, void**, void*, void**);
-        auto fnCreate = d3d ? (PFN_CreateDev)dlsym(d3d, "D3D11CreateDevice") : nullptr;
-        void* dev = nullptr; void* ctx = nullptr; uint32_t flOut = 0;
-        if (!fnCreate || fnCreate(nullptr, 1, nullptr, 0, nullptr, 0, 7, &dev, &flOut, &ctx) < 0 || !dev) {
-            unsetenv("ARKHAM_HEADLESS_BAKE"); free(raw); g_bake_fin.store(1); return;
-        }
-        typedef uint32_t (*PFN_Rel)(void*);
-        typedef int32_t (*PFN_CreateSh)(void*, const void*, size_t, void*, void**);
-        void** vtbl = *(void***)dev;
-        auto fnVS = (PFN_CreateSh)*(vtbl + 12);
-        auto fnGS = (PFN_CreateSh)*(vtbl + 13);
-        auto fnPS = (PFN_CreateSh)*(vtbl + 15);
-        auto fnHS = (PFN_CreateSh)*(vtbl + 16);
-        auto fnDS = (PFN_CreateSh)*(vtbl + 17);
-        auto fnCS = (PFN_CreateSh)*(vtbl + 18);
-        std::vector<void*> batch; batch.reserve(256);
-        std::vector<uint64_t> aligned;
-        size_t pos = 8;
-        for (uint32_t i = 0; i < cnt; i++) {
-            if (pos + 12 > usz) break;
-            uint32_t blen = 0; memcpy(&blen, raw + pos + 8, 4);
-            pos += 12;
-            if (pos + blen > usz) break;
-            aligned.resize((blen + 7u) >> 3);
-            memcpy(aligned.data(), raw + pos, blen);
-            pos += blen;
-            int stg = parse_dxbc_stage((const uint8_t*)aligned.data(), blen);
-            void* sh = nullptr;
-            if (stg == 0) fnPS(dev, aligned.data(), blen, nullptr, &sh);
-            else if (stg == 1) fnVS(dev, aligned.data(), blen, nullptr, &sh);
-            else if (stg == 2) fnGS(dev, aligned.data(), blen, nullptr, &sh);
-            else if (stg == 3) fnHS(dev, aligned.data(), blen, nullptr, &sh);
-            else if (stg == 4) fnDS(dev, aligned.data(), blen, nullptr, &sh);
-            else if (stg == 5) fnCS(dev, aligned.data(), blen, nullptr, &sh);
-            if (sh) batch.push_back(sh);
-            g_bake_done.store(i + 1, std::memory_order_relaxed);
-            if (batch.size() >= 256 || i + 1 == cnt) {
-                uint32_t prev = g_vk_pipes_built.load();
-                int idleTicks = 0;
-                for (int w = 0; w < 400; w++) {
-                    usleep(5000);
-                    uint32_t now = g_vk_pipes_built.load();
-                    if (now == prev && g_vk_pipes_busy.load() <= 0) { if (++idleTicks >= 2) break; }
-                    else { prev = now; idleTicks = 0; }
-                }
-                for (void* s : batch) { void** sv = *(void***)s; ((PFN_Rel)*(sv + 2))(s); }
-                batch.clear();
-                if (((i + 1) & 4095u) == 0u && g_main_dev && g_main_pc) { save_pso_atomic(g_main_dev, g_main_pc); mallopt(-100, 1); }
+extern "C" JNIEXPORT void JNICALL Java_com_arkhamrecomp_android_ArkhamActivity_nativeRunBakeSync(JNIEnv*, jclass) {
+    FILE* pf = fopen(kDxbcPack, "rb");
+    if (!pf) return;
+    fseek(pf, 0, SEEK_END); size_t csz = (size_t)ftell(pf); fseek(pf, 0, SEEK_SET);
+    std::vector<uint8_t> cbuf(csz);
+    if (fread(cbuf.data(), 1, csz, pf) != csz) { fclose(pf); return; }
+    fclose(pf);
+    uLongf usz = 128UL << 20;
+    uint8_t* raw = (uint8_t*)malloc(usz);
+    if (!raw || uncompress(raw, &usz, cbuf.data(), csz) != Z_OK || usz < 16 || memcmp(raw, "AKDX", 4) != 0) {
+        if (raw) free(raw);
+        return;
+    }
+    cbuf.clear(); cbuf.shrink_to_fit();
+    uint32_t cnt = 0; memcpy(&cnt, raw + 4, 4);
+    g_bake_total.store(cnt);
+    const char* nlib = getenv("ARKHAM_NATIVELIB_DIR");
+    std::string nl = with_slash(nlib ? nlib : "");
+    setenv("DXVK_WSI_DRIVER", "SDL3", 1);
+    void* dxgi = dlopen((nl + "libdxvk_dxgi.so").c_str(), RTLD_NOW | RTLD_GLOBAL);
+    if (!dxgi) dxgi = dlopen("libdxvk_dxgi.so", RTLD_NOW | RTLD_GLOBAL);
+    void* d3d = dlopen((nl + "libdxvk_d3d11.so").c_str(), RTLD_NOW | RTLD_GLOBAL);
+    if (!d3d) d3d = dlopen("libdxvk_d3d11.so", RTLD_NOW | RTLD_GLOBAL);
+    typedef int32_t (*PFN_CreateDev)(void*, int, void*, uint32_t, const void*, uint32_t, uint32_t, void**, void*, void**);
+    auto fnCreate = d3d ? (PFN_CreateDev)dlsym(d3d, "D3D11CreateDevice") : nullptr;
+    void* dev = nullptr; void* ctx = nullptr; uint32_t flOut = 0;
+    if (!fnCreate || fnCreate(nullptr, 1, nullptr, 0, nullptr, 0, 7, &dev, &flOut, &ctx) < 0 || !dev) {
+        LOGI("Bake D3D11CreateDevice failed!");
+        free(raw); return;
+    }
+    typedef uint32_t (*PFN_Rel)(void*);
+    typedef int32_t (*PFN_CreateSh)(void*, const void*, size_t, void*, void**);
+    void** vtbl = *(void***)dev;
+    auto fnVS = (PFN_CreateSh)*(vtbl + 12);
+    auto fnGS = (PFN_CreateSh)*(vtbl + 13);
+    auto fnPS = (PFN_CreateSh)*(vtbl + 15);
+    auto fnHS = (PFN_CreateSh)*(vtbl + 16);
+    auto fnDS = (PFN_CreateSh)*(vtbl + 17);
+    auto fnCS = (PFN_CreateSh)*(vtbl + 18);
+    std::vector<void*> batch; batch.reserve(256);
+    std::vector<uint64_t> aligned;
+    size_t pos = 8;
+    for (uint32_t i = 0; i < cnt; i++) {
+        if (pos + 12 > usz) break;
+        uint32_t blen = 0; memcpy(&blen, raw + pos + 8, 4);
+        pos += 12;
+        if (pos + blen > usz) break;
+        aligned.resize((blen + 7u) >> 3);
+        memcpy(aligned.data(), raw + pos, blen);
+        pos += blen;
+        int stg = parse_dxbc_stage((const uint8_t*)aligned.data(), blen);
+        void* sh = nullptr;
+        if (stg == 0) fnPS(dev, aligned.data(), blen, nullptr, &sh);
+        else if (stg == 1) fnVS(dev, aligned.data(), blen, nullptr, &sh);
+        else if (stg == 2) fnGS(dev, aligned.data(), blen, nullptr, &sh);
+        else if (stg == 3) fnHS(dev, aligned.data(), blen, nullptr, &sh);
+        else if (stg == 4) fnDS(dev, aligned.data(), blen, nullptr, &sh);
+        else if (stg == 5) fnCS(dev, aligned.data(), blen, nullptr, &sh);
+        if (sh) batch.push_back(sh);
+        g_bake_done.store(i + 1, std::memory_order_relaxed);
+        if (batch.size() >= 256 || i + 1 == cnt) {
+            uint32_t prev = g_vk_pipes_built.load();
+            int idleTicks = 0;
+            for (int w = 0; w < 400; w++) {
+                usleep(4000);
+                uint32_t now = g_vk_pipes_built.load();
+                if (now == prev && g_vk_pipes_busy.load() <= 0) { if (++idleTicks >= 2) break; }
+                else { prev = now; idleTicks = 0; }
             }
+            for (void* s : batch) { void** sv = *(void***)s; ((PFN_Rel)*(sv + 2))(s); }
+            batch.clear();
+            if (((i + 1) & 4095u) == 0u && g_main_dev && g_main_pc) { save_pso_atomic(g_main_dev, g_main_pc); mallopt(-100, 1); }
         }
-        free(raw);
-        if (g_main_dev && g_main_pc) save_pso_atomic(g_main_dev, g_main_pc);
-        if (ctx) { void** cv = *(void***)ctx; ((PFN_Rel)*(cv + 2))(ctx); }
-        void** dv = *(void***)dev; ((PFN_Rel)*(dv + 2))(dev);
-        mkdir(kCacheDir, 0777);
-        FILE* sf = fopen(kStampFile, "wb");
-        if (sf) { fwrite(g_pending_stamp.data(), 1, g_pending_stamp.size(), sf); fclose(sf); }
-        unsetenv("ARKHAM_HEADLESS_BAKE");
-        setenv("DXVK_CONFIG", "dxgi.maxDeviceMemory=1792;dxvk.enableGraphicsPipelineLibrary=True;dxvk.numCompilerThreads=3;dxvk.maxChunkSize=16;d3d11.maxFrameLatency=2", 1);
-        mallopt(-100, 1);
-        g_bake_done.store(cnt);
-        g_bake_fin.store(1);
-    }).detach();
+    }
+    free(raw);
+    if (ctx) { void** cv = *(void***)ctx; ((PFN_Rel)*(cv + 2))(ctx); }
+    void** dv = *(void***)dev; ((PFN_Rel)*(dv + 2))(dev);
+    mkdir(kCacheDir, 0777);
+    FILE* sf = fopen(kStampFile, "wb");
+    if (sf) { fwrite(g_pending_stamp.data(), 1, g_pending_stamp.size(), sf); fclose(sf); }
+    mallopt(-100, 1);
+    g_bake_done.store(cnt);
 }
