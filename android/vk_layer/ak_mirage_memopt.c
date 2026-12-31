@@ -1,13 +1,19 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <signal.h>
+#include <ucontext.h>
+#include <dlfcn.h>
+#include <stdatomic.h>
 #define _GNU_SOURCE
 #include <sys/types.h>
 #include <dirent.h>
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <pthread.h>
-#include <signal.h>
-#include <ucontext.h>
-#include <dlfcn.h>
-#include <stdatomic.h>
 static struct sigaction g_ak_prev_segv;
 static _Atomic int g_ak_oob_cnt = 0;
 static void ak_dxvk_mmu_shield(int sig, siginfo_t *si, void *uctx) {
@@ -33,7 +39,7 @@ static void ak_dxvk_mmu_shield(int sig, siginfo_t *si, void *uctx) {
             int n = atomic_fetch_add(&g_ak_oob_cnt, 1) + 1;
             if (n <= 16) {
                 FILE *lf = fopen("/sdcard/Download/ak_oob_rescued.log", "a");
-                if (lf) { fprintf(lf, "[DXVK-MMU-SHIELD] Rescued V16 OOB memcpy #%d addr=0x%llx (valid=%llu rem=%llu zero-filled)", n, (unsigned long long)addr, (unsigned long long)valid, (unsigned long long)(len - valid)); fclose(lf); }
+                if (lf) { fprintf(lf, "[DXVK-MMU-SHIELD] Rescued V16 OOB memcpy #%d addr=0x%llx (valid=%llu rem=%llu zero-filled)\n", n, (unsigned long long)addr, (unsigned long long)valid, (unsigned long long)(len - valid)); fclose(lf); }
             }
             *(regs + 0) = dst;
             uc->uc_mcontext.pc = lr;
