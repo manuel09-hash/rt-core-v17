@@ -630,7 +630,7 @@ static void ak_drs_poll_cfg(void) {
     }
     fclose(f);
 }
-static void ak_drs_tick_present(double frame_ms) {
+static void ak_drs_tick_present(double frame_ms, int has_depth) {
     ak_drs_init_shm();
     g_ak_drs_frame++;
     if ((g_ak_drs_frame & 15u) == 1u) ak_drs_poll_cfg();
@@ -650,7 +650,7 @@ static void ak_drs_tick_present(double frame_ms) {
         g_ak_drs_shm->jitter_x = (*(k_halton_x + ph) - 0.5f) * (g_ak_gsr2_on ? 1.0f : 0.0f);
         g_ak_drs_shm->jitter_y = (*(k_halton_y + ph) - 0.5f) * (g_ak_gsr2_on ? 1.0f : 0.0f);
         g_ak_drs_shm->gpu_ms = g_ak_drs_ema_ms; g_ak_drs_shm->frame_no = g_ak_drs_frame;
-        g_ak_drs_shm->has_depth = (g_ak_v17_main_dsv != NULL) ? 1u : 0u; g_ak_drs_shm->has_vel = g_ak_vel_seen;
+        g_ak_drs_shm->has_depth = has_depth ? 1u : 0u; g_ak_drs_shm->has_vel = g_ak_vel_seen;
     }
 }
 
@@ -1026,7 +1026,7 @@ static int call_known_function(CPU *c, uint64_t target) {
         g_ak_frame_draws = 0; g_ak_in_shadow_pass = 0; g_ak_seen_color_pass = 0; __atomic_store_n(&g_ak_render_tid, (int32_t)syscall(__NR_gettid), __ATOMIC_RELAXED); g_ak_in_occ_bracket = 0; ak_v17_adpf_tick(); { static uint32_t _ep = 0; if ((++_ep & 15u) == 1u) ak_engine_poll_cfg(); }
         __atomic_fetch_add(&ak_prof_present_t, _now - _t0_p, __ATOMIC_RELAXED);
         { AkCtxCache *_icc = ak_get_cache_c(c, NULL); AK_CLR_EXT_CACHE(_icc); } ak_inval_cache_c(c, NULL);
-        { static uint64_t _ak_drs_prev_t = 0; uint64_t _dt = (_ak_drs_prev_t && _now > _ak_drs_prev_t) ? (_now - _ak_drs_prev_t) : 0; _ak_drs_prev_t = _now; ak_drs_tick_present((double)_dt * 1000.0 / (double)ak_rd_frq()); } __atomic_fetch_add(&g_arkham_present_frames, 1, __ATOMIC_RELAXED);
+        { static uint64_t _ak_drs_prev_t = 0; uint64_t _dt = (_ak_drs_prev_t && _now > _ak_drs_prev_t) ? (_now - _ak_drs_prev_t) : 0; _ak_drs_prev_t = _now; ak_drs_tick_present((double)_dt * 1000.0 / (double)ak_rd_frq(), g_ak_v17_main_dsv != NULL); } __atomic_fetch_add(&g_arkham_present_frames, 1, __ATOMIC_RELAXED);
         if (++ak_prof_frames >= 60) {
             if (ak_prof_last_t) {
                 double to_ms = 1000.0 / (double)ak_rd_frq();
